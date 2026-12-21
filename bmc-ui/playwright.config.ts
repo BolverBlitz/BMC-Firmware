@@ -11,6 +11,7 @@ export default defineConfig({
   retries: process.env.CI ? 1 : 0,
   reporter: [["list"]],
   use: {
+    launchOptions: { channel: process.env.BROWSER_CHANNEL },
     baseURL: `http://localhost:${APP_PORT}`,
     trace: "retain-on-failure",
   },
@@ -23,7 +24,7 @@ export default defineConfig({
       env: { MOCK_BMC_PORT: String(MOCK_PORT) },
     },
     {
-      command: `npx vite --port ${APP_PORT} --strictPort`,
+      command: `npx vite ${process.env.TEST_BUILD ? "preview" : ""} --port ${APP_PORT} --strictPort`,
       port: APP_PORT,
       reuseExistingServer: !process.env.CI,
       env: { CLUSTER_URL: `http://127.0.0.1:${MOCK_PORT}` },

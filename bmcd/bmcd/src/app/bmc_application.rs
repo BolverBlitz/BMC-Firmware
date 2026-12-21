@@ -154,7 +154,7 @@ impl BmcApplication {
     /// When every node reads off (typical after a full BMC reboot on a
     /// non-latching mux), restore the last requested persistency mask.
     async fn initialize_power(&self) -> anyhow::Result<()> {
-        match self.power_controller.read_power_mask().await {
+        match self.power_controller.read_supply_mask().await {
             Ok(0) => {
                 let persisted = self.app_db.try_get::<u8>(ACTIVATED_NODES_KEY).await?;
                 if persisted != 0 {
@@ -175,11 +175,9 @@ impl BmcApplication {
             }
             Err(e) => {
                 tracing::warn!(
-                    "cannot read power sysfs ({:#}); restoring persistency",
+                    "cannot read power sysfs ({:#}), leaving all slots unchanged",
                     e
                 );
-                let power_state = self.app_db.try_get::<u8>(ACTIVATED_NODES_KEY).await?;
-                self.activate_slot(power_state, 0b1111).await?;
             }
         }
         Ok(())
@@ -321,7 +319,9 @@ impl BmcApplication {
     pub async fn set_node1_usb_route(&self, alternative_port: bool) -> anyhow::Result<()> {
         info!("changed node1 usb route. port= {}", alternative_port);
         self.pin_controller.set_node1_usb_route(alternative_port)?;
-        self.app_db.try_set(NODE1_USB_MODE, alternative_port).await?;
+        self.app_db
+            .try_set(NODE1_USB_MODE, alternative_port)
+            .await?;
         Ok(())
     }
 

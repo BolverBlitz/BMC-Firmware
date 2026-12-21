@@ -76,6 +76,6 @@ for (const width of [768, 800, 1024]) {
       })
     );
 
-    expect(lineCounts).toEqual([1, 1, 1, 1, 1, 1]);
+    expect(lineCounts).toEqual([1, 1, 1, 1, 1, 1, 1, 1]);
   });
 }

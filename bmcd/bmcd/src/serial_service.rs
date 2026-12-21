@@ -66,11 +66,7 @@ pub async fn legacy_serial_get_handler(
 ) -> LegacyResult<LegacyResponse> {
     let node = get_node_param(&query)?;
     let encoding = get_encoding_param(&query)?;
-    let data = serials
-        .handler(node)
-        .await
-        .read_as_string(encoding)
-        .await?;
+    let data = serials.handler(node).await.read_as_string(encoding).await?;
 
     Ok(LegacyResponse::UartData(data))
 }
@@ -110,10 +106,36 @@ async fn handle_ws(
     serials: web::Data<SerialConnections>,
 ) -> Result<HttpResponse, actix_web::Error> {
     let node = get_node_param(&query)?;
-    let (res, session, msg_stream) = actix_ws::handle(&req, stream)?;
-    match serials.handler(node).await.open_channel() {
+    let (mut res, mut session, msg_stream) = actix_ws::handle(&req, stream)?;
+    let browser = req.headers().contains_key("sec-websocket-protocol")
+        && req
+            .headers()
+            .get("sec-websocket-protocol")
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|v| v.split(',').any(|p| p.trim() == "tp2.serial.v1"));
+    if browser {
+        res.headers_mut().insert(
+            actix_web::http::header::SEC_WEBSOCKET_PROTOCOL,
+            actix_web::http::header::HeaderValue::from_static("tp2.serial.v1"),
+        );
+    }
+    let handler = serials.handler(node).await;
+    let history = if browser {
+        handler.read_whole_buffer().await.ok()
+    } else {
+        None
+    };
+    match handler.open_channel() {
         Ok((stream, sink)) => {
-            run_websocket(session, msg_stream, stream, sink).await;
+            // Return the HTTP 101 upgrade before awaiting any WebSocket frames.
+            actix_web::rt::spawn(async move {
+                if let Some(data) = history.filter(|data| !data.is_empty()) {
+                    if session.binary(data).await.is_err() {
+                        return;
+                    }
+                }
+                run_websocket(session, msg_stream, stream, sink).await;
+            });
             Ok(res)
         }
         Err(e) => Ok(HttpResponse::InternalServerError().body(e.to_string())),

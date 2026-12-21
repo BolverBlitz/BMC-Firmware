@@ -46,10 +46,10 @@ function About() {
         <TableItem term={t("about.hostname")}>{data.hostname}</TableItem>
         <TableItem
           term={t("about.firmwareVersion")}
-        >{`v${data.version}`}</TableItem>
+        >{`v${data.version.replace(/^v+/i, "")}`}</TableItem>
         <TableItem
           term={t("about.daemonVersion")}
-        >{`v${data.bmcd_version}`}</TableItem>
+        >{`v${data.bmcd_version.replace(/^v+/i, "")}`}</TableItem>
         <TableItem term={t("about.buildTime")}>
           {data.buildtime.toLocaleString()} (
           {timeAgo.format(new Date(data.buildtime))})

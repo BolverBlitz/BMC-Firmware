@@ -49,6 +49,7 @@ export default defineConfig({
       // Dev-only. Local BMCs present a self-signed certificate.
       "/api": {
         target,
+        ws: true,
         changeOrigin: false,
         secure: false,
       },

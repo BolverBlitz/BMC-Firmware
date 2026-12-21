@@ -16,6 +16,7 @@ import { Route as LoginRouteImport } from './routes/login'
 
 const IndexLazyRouteImport = createFileRoute('/')()
 const TabLayoutAboutLazyRouteImport = createFileRoute('/_tabLayout/about')()
+const TabLayoutConsoleLazyRouteImport = createFileRoute('/_tabLayout/console')()
 const TabLayoutFirmwareUpgradeLazyRouteImport = createFileRoute(
   '/_tabLayout/firmware-upgrade',
 )()
@@ -24,6 +25,7 @@ const TabLayoutFlashNodeLazyRouteImport = createFileRoute(
 )()
 const TabLayoutInfoLazyRouteImport = createFileRoute('/_tabLayout/info')()
 const TabLayoutNodesLazyRouteImport = createFileRoute('/_tabLayout/nodes')()
+const TabLayoutSwitchLazyRouteImport = createFileRoute('/_tabLayout/switch')()
 const TabLayoutUsbLazyRouteImport = createFileRoute('/_tabLayout/usb')()
 
 const IndexLazyRoute = IndexLazyRouteImport.update({
@@ -46,6 +48,13 @@ const TabLayoutAboutLazyRoute = TabLayoutAboutLazyRouteImport.update({
   getParentRoute: () => TabLayoutRoute,
 } as any).lazy(() =>
   import('./routes/_tabLayout/about.lazy').then((d) => d.Route),
+)
+const TabLayoutConsoleLazyRoute = TabLayoutConsoleLazyRouteImport.update({
+  id: '/console',
+  path: '/console',
+  getParentRoute: () => TabLayoutRoute,
+} as any).lazy(() =>
+  import('./routes/_tabLayout/console.lazy').then((d) => d.Route),
 )
 const TabLayoutFirmwareUpgradeLazyRoute =
   TabLayoutFirmwareUpgradeLazyRouteImport.update({
@@ -76,6 +85,13 @@ const TabLayoutNodesLazyRoute = TabLayoutNodesLazyRouteImport.update({
 } as any).lazy(() =>
   import('./routes/_tabLayout/nodes.lazy').then((d) => d.Route),
 )
+const TabLayoutSwitchLazyRoute = TabLayoutSwitchLazyRouteImport.update({
+  id: '/switch',
+  path: '/switch',
+  getParentRoute: () => TabLayoutRoute,
+} as any).lazy(() =>
+  import('./routes/_tabLayout/switch.lazy').then((d) => d.Route),
+)
 const TabLayoutUsbLazyRoute = TabLayoutUsbLazyRouteImport.update({
   id: '/usb',
   path: '/usb',
@@ -88,20 +104,24 @@ export interface FileRoutesByFullPath {
   '/': typeof IndexLazyRoute
   '/login': typeof LoginRoute
   '/about': typeof TabLayoutAboutLazyRoute
+  '/console': typeof TabLayoutConsoleLazyRoute
   '/firmware-upgrade': typeof TabLayoutFirmwareUpgradeLazyRoute
   '/flash-node': typeof TabLayoutFlashNodeLazyRoute
   '/info': typeof TabLayoutInfoLazyRoute
   '/nodes': typeof TabLayoutNodesLazyRoute
+  '/switch': typeof TabLayoutSwitchLazyRoute
   '/usb': typeof TabLayoutUsbLazyRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexLazyRoute
   '/login': typeof LoginRoute
   '/about': typeof TabLayoutAboutLazyRoute
+  '/console': typeof TabLayoutConsoleLazyRoute
   '/firmware-upgrade': typeof TabLayoutFirmwareUpgradeLazyRoute
   '/flash-node': typeof TabLayoutFlashNodeLazyRoute
   '/info': typeof TabLayoutInfoLazyRoute
   '/nodes': typeof TabLayoutNodesLazyRoute
+  '/switch': typeof TabLayoutSwitchLazyRoute
   '/usb': typeof TabLayoutUsbLazyRoute
 }
 export interface FileRoutesById {
@@ -110,10 +130,12 @@ export interface FileRoutesById {
   '/_tabLayout': typeof TabLayoutRouteWithChildren
   '/login': typeof LoginRoute
   '/_tabLayout/about': typeof TabLayoutAboutLazyRoute
+  '/_tabLayout/console': typeof TabLayoutConsoleLazyRoute
   '/_tabLayout/firmware-upgrade': typeof TabLayoutFirmwareUpgradeLazyRoute
   '/_tabLayout/flash-node': typeof TabLayoutFlashNodeLazyRoute
   '/_tabLayout/info': typeof TabLayoutInfoLazyRoute
   '/_tabLayout/nodes': typeof TabLayoutNodesLazyRoute
+  '/_tabLayout/switch': typeof TabLayoutSwitchLazyRoute
   '/_tabLayout/usb': typeof TabLayoutUsbLazyRoute
 }
 export interface FileRouteTypes {
@@ -122,20 +144,24 @@ export interface FileRouteTypes {
     | '/'
     | '/login'
     | '/about'
+    | '/console'
     | '/firmware-upgrade'
     | '/flash-node'
     | '/info'
     | '/nodes'
+    | '/switch'
     | '/usb'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
     | '/login'
     | '/about'
+    | '/console'
     | '/firmware-upgrade'
     | '/flash-node'
     | '/info'
     | '/nodes'
+    | '/switch'
     | '/usb'
   id:
     | '__root__'
@@ -143,10 +169,12 @@ export interface FileRouteTypes {
     | '/_tabLayout'
     | '/login'
     | '/_tabLayout/about'
+    | '/_tabLayout/console'
     | '/_tabLayout/firmware-upgrade'
     | '/_tabLayout/flash-node'
     | '/_tabLayout/info'
     | '/_tabLayout/nodes'
+    | '/_tabLayout/switch'
     | '/_tabLayout/usb'
   fileRoutesById: FileRoutesById
 }
@@ -186,6 +214,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof TabLayoutAboutLazyRouteImport
       parentRoute: typeof TabLayoutRoute
     }
+    '/_tabLayout/console': {
+      id: '/_tabLayout/console'
+      path: '/console'
+      fullPath: '/console'
+      preLoaderRoute: typeof TabLayoutConsoleLazyRouteImport
+      parentRoute: typeof TabLayoutRoute
+    }
     '/_tabLayout/firmware-upgrade': {
       id: '/_tabLayout/firmware-upgrade'
       path: '/firmware-upgrade'
@@ -214,6 +249,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof TabLayoutNodesLazyRouteImport
       parentRoute: typeof TabLayoutRoute
     }
+    '/_tabLayout/switch': {
+      id: '/_tabLayout/switch'
+      path: '/switch'
+      fullPath: '/switch'
+      preLoaderRoute: typeof TabLayoutSwitchLazyRouteImport
+      parentRoute: typeof TabLayoutRoute
+    }
     '/_tabLayout/usb': {
       id: '/_tabLayout/usb'
       path: '/usb'
@@ -226,19 +268,23 @@ declare module '@tanstack/react-router' {
 
 interface TabLayoutRouteChildren {
   TabLayoutAboutLazyRoute: typeof TabLayoutAboutLazyRoute
+  TabLayoutConsoleLazyRoute: typeof TabLayoutConsoleLazyRoute
   TabLayoutFirmwareUpgradeLazyRoute: typeof TabLayoutFirmwareUpgradeLazyRoute
   TabLayoutFlashNodeLazyRoute: typeof TabLayoutFlashNodeLazyRoute
   TabLayoutInfoLazyRoute: typeof TabLayoutInfoLazyRoute
   TabLayoutNodesLazyRoute: typeof TabLayoutNodesLazyRoute
+  TabLayoutSwitchLazyRoute: typeof TabLayoutSwitchLazyRoute
   TabLayoutUsbLazyRoute: typeof TabLayoutUsbLazyRoute
 }
 
 const TabLayoutRouteChildren: TabLayoutRouteChildren = {
   TabLayoutAboutLazyRoute: TabLayoutAboutLazyRoute,
+  TabLayoutConsoleLazyRoute: TabLayoutConsoleLazyRoute,
   TabLayoutFirmwareUpgradeLazyRoute: TabLayoutFirmwareUpgradeLazyRoute,
   TabLayoutFlashNodeLazyRoute: TabLayoutFlashNodeLazyRoute,
   TabLayoutInfoLazyRoute: TabLayoutInfoLazyRoute,
   TabLayoutNodesLazyRoute: TabLayoutNodesLazyRoute,
+  TabLayoutSwitchLazyRoute: TabLayoutSwitchLazyRoute,
   TabLayoutUsbLazyRoute: TabLayoutUsbLazyRoute,
 }
 

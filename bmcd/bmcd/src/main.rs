@@ -20,6 +20,7 @@ mod hal;
 mod persistency;
 mod serial_service;
 mod streaming_data_service;
+mod switch;
 mod usb_boot;
 mod utils;
 
@@ -79,6 +80,7 @@ async fn main() -> anyhow::Result<()> {
 
     run_event_listener(bmc.clone().into_inner())?;
 
+    switch::start_sampler();
     let run_server = HttpServer::new(move || {
         let www_root = config.www.clone();
         App::new()
@@ -89,6 +91,7 @@ async fn main() -> anyhow::Result<()> {
                     .app_data(streaming_data_service.clone())
                     .app_data(serial_service.clone())
                     .configure(serial_config)
+                    .configure(switch::routes)
                     // Legacy API
                     .configure(legacy::config),
             )

@@ -9,6 +9,8 @@ import { cn } from "@/lib/utils";
 const navigationLinks = [
   { to: "/info", label: "navigation.info" },
   { to: "/nodes", label: "navigation.nodes" },
+  { to: "/console", label: "hardware.console" },
+  { to: "/switch", label: "hardware.switch" },
   { to: "/usb", label: "navigation.usb" },
   { to: "/firmware-upgrade", label: "navigation.firmwareUpgrade" },
   { to: "/flash-node", label: "navigation.flashNode" },
@@ -50,7 +52,7 @@ function TabLink({ to, children, isFlashing }: LinkProps & FlashingLinkProps) {
       to={to}
       viewTransition
       className={cn(
-        "flex-1 px-4 py-3.5 text-center text-base font-semibold whitespace-nowrap hover:bg-white dark:hover:bg-neutral-800",
+        "grow px-2 py-3.5 text-center text-sm font-semibold whitespace-nowrap hover:bg-white lg:px-3 lg:text-base dark:hover:bg-neutral-800",
         isFlashing && "animate-pulse duration-700"
       )}
       activeProps={{
@@ -118,7 +120,7 @@ export default function NavigationLinks({
 
   if (isDesktop)
     return (
-      <nav className="hidden justify-around bg-turing-bg md:flex dark:bg-turing-bg-dark">
+      <nav className="hidden flex-wrap justify-around bg-turing-bg md:flex dark:bg-turing-bg-dark">
         {renderLinks}
       </nav>
     );

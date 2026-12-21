@@ -1,0 +1,429 @@
+import { useQueryClient } from "@tanstack/react-query";
+import { createLazyFileRoute } from "@tanstack/react-router";
+import {
+  Check,
+  EthernetPort,
+  Network,
+  RefreshCw,
+  ShieldCheck,
+  Timer,
+  Undo2,
+} from "lucide-react";
+import { useState } from "react";
+import { useTranslation } from "react-i18next";
+
+import { SwitchMetrics } from "@/components/SwitchMetrics";
+import { SwitchQos } from "@/components/SwitchQos";
+import { Button } from "@/components/ui/button";
+import { Switch } from "@/components/ui/switch";
+import {
+  type Profile,
+  type SwitchStatus,
+  useSwitchAPI,
+} from "@/lib/api/hardware";
+import { editRows, flatProfile, readRow, type Row } from "@/lib/switch";
+import { cn } from "@/lib/utils";
+
+export const Route = createLazyFileRoute("/_tabLayout/switch")({
+  component: SwitchTab,
+});
+interface Draft {
+  base: Profile;
+  enabled: boolean;
+  rows: Row[];
+  bond?: Profile["bond"];
+}
+function draftOf(p: Profile): Draft {
+  return { base: p, enabled: p.enabled, rows: editRows(p), bond: p.bond };
+}
+const field =
+  "h-9 w-full min-w-0 rounded-md border border-neutral-300 bg-white px-2.5 text-sm focus:border-lime-500 focus:outline-1 focus:outline-lime-500 disabled:bg-neutral-100 disabled:text-neutral-500 dark:border-neutral-700 dark:bg-neutral-900 dark:disabled:bg-neutral-800";
+function SwitchTab() {
+  const { t } = useTranslation();
+  const client = useQueryClient();
+  const views = ["traffic", "errors", "macs", "vlans", "qos"] as const;
+  const [selected, select] = useState<(typeof views)[number]>("traffic");
+  const { status, trial, decide } = useSwitchAPI();
+  const [draft, setDraft] = useState<Draft | null>(null);
+  const [sending, send] = useState(false);
+  const [error, setError] = useState(false);
+  const data = status.data;
+  async function reload() {
+    setError(false);
+    await Promise.all([
+      status.refetch(),
+      client.invalidateQueries({ queryKey: ["portMetrics"] }),
+      client.invalidateQueries({ queryKey: ["switchMacs"] }),
+    ]);
+  }
+  async function submit(request: () => Promise<unknown>) {
+    send(true);
+    setError(false);
+    try {
+      await request();
+      setDraft(null);
+    } catch {
+      setError(true);
+    } finally {
+      await status.refetch();
+      send(false);
+    }
+  }
+  if (!data)
+    return (
+      <div role="status" className="flex items-center justify-between">
+        {t(status.isError ? "hardware.error" : "hardware.load")}
+        <Button variant="bwSquare" onClick={() => void reload()}>
+          {t("hardware.refresh")}
+        </Button>
+      </div>
+    );
+  const profile = data.candidate ?? data.current ?? flatProfile();
+  const form = data.busy ? draftOf(profile) : (draft ?? draftOf(profile));
+  const stale =
+    !!draft &&
+    !!data.current &&
+    JSON.stringify(data.current) !== JSON.stringify(draft.base);
+  const locked =
+    sending || data.busy || !data.editable || stale || status.isError;
+  const validPorts = form.rows.map(readRow);
+  const invalid = form.enabled && validPorts.includes(null);
+  const next: Profile = {
+    ...(form.enabled
+      ? { enabled: true, ports: validPorts.filter((p) => p !== null) }
+      : flatProfile()),
+    ...(form.bond ? { bond: form.bond } : {}),
+  };
+  const dirty =
+    !!draft &&
+    (next.bond !== form.base.bond ||
+      next.enabled !== form.base.enabled ||
+      JSON.stringify(next.ports) !== JSON.stringify(form.base.ports));
+  const bond = form.bond ?? "independent";
+  const bondInvalid =
+    !!form.bond &&
+    form.enabled &&
+    JSON.stringify(validPorts[4]) !== JSON.stringify(validPorts[5]);
+  function edit(i: number, values: Partial<Row>) {
+    setDraft({
+      ...form,
+      rows: form.rows.map((r, j) => (i === j ? { ...r, ...values } : r)),
+    });
+  }
+  const pending = data.busy && data.seconds > 1;
+  const view = data.busy ? "vlans" : selected;
+  const decision = (keep: boolean) => submit(() => decide(data.id, keep));
+  return (
+    <section className="flex flex-col gap-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h2 className="flex items-center gap-2 text-xl font-semibold">
+          <Network size={22} />
+          {t("hardware.ports")}
+        </h2>
+        <div className="flex items-center gap-3 text-sm">
+          <span className="flex items-center gap-2 text-neutral-500">
+            <span
+              className={cn(
+                "size-2 rounded-full",
+                dirty || data.busy || status.isError
+                  ? "bg-amber-500"
+                  : "bg-green-600"
+              )}
+            />
+            {dirty ? t("hardware.unsaved") : t("hardware.live")}
+          </span>
+          <button
+            aria-label={t("hardware.refresh")}
+            title={t("hardware.refresh")}
+            className="rounded border border-neutral-300 p-2 dark:border-neutral-600"
+            onClick={() => void reload()}
+          >
+            <RefreshCw
+              size={15}
+              className={cn(status.isFetching && "animate-spin")}
+            />
+          </button>
+        </div>
+      </div>
+      <div className="grid grid-cols-2 gap-1 rounded-lg bg-neutral-100 p-1 text-sm sm:flex sm:flex-wrap dark:bg-neutral-800">
+        {views.map((v) => (
+          <button
+            type="button"
+            key={v}
+            disabled={sending || data.busy}
+            aria-pressed={v === view}
+            className={cn(
+              "flex-1 rounded-md px-2 py-2 font-semibold whitespace-nowrap",
+              v === "qos" && "col-span-2",
+              v === view
+                ? "bg-neutral-900 text-white dark:bg-turing-btn dark:text-black"
+                : "hover:bg-white dark:hover:bg-neutral-700"
+            )}
+            onClick={() => select(v)}
+          >
+            {t(`metrics.${v}` as const)}
+            {v === "vlans" && data.bonding && " / GE"}
+          </button>
+        ))}
+      </div>
+      {(error || status.isError || stale || data.failed) && (
+        <p
+          role="alert"
+          className="rounded-lg bg-red-50 p-4 text-sm text-red-800 dark:bg-red-950 dark:text-red-200"
+        >
+          {t(
+            stale
+              ? "hardware.stale"
+              : data.failed
+                ? "hardware.failed"
+                : "hardware.error"
+          )}
+        </p>
+      )}
+      {view === "qos" ? (
+        <SwitchQos />
+      ) : view !== "vlans" ? (
+        <SwitchMetrics view={view} links={data.links} />
+      ) : (
+        <>
+          {data.busy && (
+            <div className="flex flex-wrap items-center gap-3 rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950 dark:bg-amber-950 dark:text-amber-100">
+              <Timer size={19} />
+              <span className="flex-1 basis-64" role="status">
+                {pending
+                  ? t("hardware.active", { seconds: data.seconds })
+                  : t("hardware.busy")}
+              </span>
+              {pending && (
+                <>
+                  <Button
+                    variant="bwSquare"
+                    disabled={sending}
+                    onClick={() => void decision(false)}
+                  >
+                    <Undo2 size={16} />
+                    {t("hardware.revert")}
+                  </Button>
+                  <Button
+                    disabled={sending || status.isError}
+                    onClick={() => void decision(true)}
+                  >
+                    <Check size={16} />
+                    {t("hardware.save")}
+                  </Button>
+                </>
+              )}
+            </div>
+          )}
+          {!data.busy && !data.editable && (
+            <p
+              role="alert"
+              className="text-sm text-amber-700 dark:text-amber-300"
+            >
+              {t("hardware.managed")}
+            </p>
+          )}
+          <div className="overflow-hidden rounded-xl border border-neutral-200 dark:border-neutral-700">
+            <div className="flex items-center justify-between gap-4 border-b border-neutral-200 bg-neutral-50 px-4 py-4 dark:border-neutral-700 dark:bg-neutral-800/60">
+              <div className="flex items-center gap-3">
+                <Switch
+                  id="filter"
+                  disabled={locked}
+                  checked={form.enabled}
+                  onCheckedChange={(enabled) => setDraft({ ...form, enabled })}
+                />
+                <label className="text-sm font-semibold" htmlFor="filter">
+                  {t("hardware.filter")}
+                </label>
+              </div>
+              <span className="font-mono text-xs text-neutral-500">
+                br0 · RTL8370MB
+              </span>
+            </div>
+            {data.bonding && (
+              <div className="border-b border-neutral-200 px-4 py-4 dark:border-neutral-700">
+                <label className="block max-w-sm text-sm font-semibold">
+                  {t("hardware.bondMode")}
+                  <select
+                    className={cn(field, "mt-1")}
+                    aria-label={t("hardware.bondMode")}
+                    disabled={locked}
+                    value={bond}
+                    onChange={(e) => {
+                      const value = e.target.value as
+                        Profile["bond"] | "independent";
+                      setDraft({
+                        ...form,
+                        bond: value === "independent" ? undefined : value,
+                      });
+                    }}
+                  >
+                    <option value="independent">
+                      {t("hardware.independent")}
+                    </option>
+                    <option value="802.3ad">802.3ad (LACP)</option>
+                    <option value="active-backup">
+                      {t("hardware.activeBackup")}
+                    </option>
+                  </select>
+                </label>
+                {(form.bond ?? form.base.bond) && (
+                  <p className="mt-2 text-sm text-amber-700 dark:text-amber-300">
+                    {t("hardware.bondWarning")}
+                  </p>
+                )}
+                {bondInvalid && (
+                  <p
+                    role="alert"
+                    className="mt-2 text-sm text-red-700 dark:text-red-300"
+                  >
+                    {t("hardware.bondMismatch")}
+                  </p>
+                )}
+              </div>
+            )}
+            <div className="hidden grid-cols-[1.05fr_1.2fr_1fr_1fr_1.6fr] gap-4 border-b border-neutral-200 px-4 py-3 text-xs font-semibold text-neutral-500 md:grid dark:border-neutral-700 dark:text-neutral-400">
+              <span>{t("hardware.port")}</span>
+              <span>{t("hardware.link")}</span>
+              <span>{t("hardware.mode")}</span>
+              <span>{t("hardware.native")}</span>
+              <span>{t("hardware.tags")}</span>
+            </div>
+            {data.links.map((port: SwitchStatus["links"][number], i) => {
+              const row = form.rows[i];
+              const name = i < 4 ? "Node " + (i + 1) : port.name.toUpperCase();
+              const disabled = locked || !form.enabled;
+              const broken = !validPorts[i] && form.enabled;
+              return (
+                <div
+                  key={port.name}
+                  className={cn(
+                    "grid grid-cols-2 items-center gap-3 border-neutral-200 px-4 py-3 md:grid-cols-[1.05fr_1.2fr_1fr_1fr_1.6fr] md:gap-4 dark:border-neutral-700",
+                    i > 0 && "border-t",
+                    i === 4 && "border-t-2",
+                    broken && "bg-red-50 dark:bg-red-950/30"
+                  )}
+                >
+                  <span className="flex items-center gap-2 font-semibold">
+                    <EthernetPort
+                      size={19}
+                      className={
+                        port.link
+                          ? "text-green-700 dark:text-lime-400"
+                          : "text-neutral-400"
+                      }
+                    />
+                    {name}
+                  </span>
+                  <span className="flex items-center gap-2 text-sm">
+                    <span
+                      className={cn(
+                        "size-2 shrink-0 rounded-full",
+                        port.link
+                          ? "bg-green-600 dark:bg-lime-400"
+                          : "bg-neutral-300 dark:bg-neutral-600"
+                      )}
+                    />
+                    {port.link
+                      ? port.speed
+                        ? port.speed + " Mb/s"
+                        : t("hardware.on")
+                      : t("hardware.off")}
+                  </span>
+                  {data.current === null ? (
+                    <span className="col-span-2 text-neutral-500 md:col-span-3">
+                      —
+                    </span>
+                  ) : (
+                    <>
+                      <label className="min-w-0">
+                        <span className="text-xs md:hidden">
+                          {t("hardware.mode")}
+                        </span>
+                        <select
+                          className={field}
+                          aria-label={name + " " + t("hardware.mode")}
+                          disabled={disabled}
+                          value={row.trunk ? "trunk" : "access"}
+                          onChange={(e) =>
+                            edit(i, { trunk: e.target.value === "trunk" })
+                          }
+                        >
+                          <option value="access">Access</option>
+                          <option value="trunk">Trunk</option>
+                        </select>
+                      </label>
+                      <label className="min-w-0">
+                        <span className="text-xs md:hidden">
+                          {t("hardware.native")}
+                        </span>
+                        <input
+                          aria-label={name + " " + t("hardware.native")}
+                          className={field}
+                          disabled={disabled || i >= 4}
+                          inputMode="numeric"
+                          maxLength={4}
+                          value={row.native}
+                          onChange={(e) => edit(i, { native: e.target.value })}
+                        />
+                      </label>
+                      <label className="col-span-2 min-w-0 md:col-span-1">
+                        <span className="text-xs md:hidden">
+                          {t("hardware.tags")}
+                        </span>
+                        <input
+                          aria-label={name + " " + t("hardware.tags")}
+                          className={field}
+                          disabled={disabled || !row.trunk}
+                          placeholder={row.trunk ? "10, 20, 30" : "—"}
+                          value={row.trunk ? row.tags : ""}
+                          onChange={(e) => edit(i, { tags: e.target.value })}
+                        />
+                      </label>
+                    </>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+          {invalid && (
+            <p role="alert" className="text-sm text-red-700 dark:text-red-300">
+              {t("hardware.invalid")}
+            </p>
+          )}
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div className="flex flex-1 basis-80 gap-2 text-sm leading-6 text-neutral-600 dark:text-neutral-400">
+              <ShieldCheck size={18} className="mt-1 shrink-0" />
+              <p>
+                {t(
+                  form.enabled || data.current?.enabled
+                    ? "hardware.note"
+                    : "hardware.flat"
+                )}
+              </p>
+            </div>
+            {!data.busy && (
+              <div className="flex flex-wrap gap-2">
+                {draft && (
+                  <Button
+                    variant="bwSquare"
+                    onClick={() => setDraft(null)}
+                    disabled={sending}
+                  >
+                    {t("hardware.undo")}
+                  </Button>
+                )}
+                <Button
+                  disabled={locked || invalid || bondInvalid || !dirty}
+                  onClick={() => void submit(() => trial(form.base, next))}
+                >
+                  {t("hardware.test")}
+                </Button>
+              </div>
+            )}
+          </div>
+        </>
+      )}
+    </section>
+  );
+}

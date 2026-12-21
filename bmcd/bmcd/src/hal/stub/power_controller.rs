@@ -49,6 +49,10 @@ impl PowerController {
         Ok(())
     }
 
+    pub async fn read_supply_mask(&self) -> anyhow::Result<u8> {
+        Ok(0)
+    }
+
     pub async fn read_power_mask(&self) -> anyhow::Result<u8> {
         Ok(0)
     }

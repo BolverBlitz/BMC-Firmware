@@ -32,7 +32,10 @@ pub struct SerialConnections {
 
 impl SerialConnections {
     pub fn new(bauds: [u32; 4]) -> Self {
-        let paths = get_serial_devices();
+        Self::with_paths(bauds, get_serial_devices())
+    }
+
+    fn with_paths(bauds: [u32; 4], paths: [&'static str; 4]) -> Self {
         let handlers = std::array::from_fn(|i| {
             let baud = bauds[i];
             if baud > T113_RELIABLE_BAUD {
@@ -94,6 +97,67 @@ impl SerialConnections {
 impl Default for SerialConnections {
     fn default() -> Self {
         Self::new([DEFAULT_BAUD; 4])
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+    use actix_web::{web, App, HttpServer};
+    use std::{os::fd::AsRawFd, time::Duration};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    #[actix_web::test]
+    async fn browser_upgrade_and_bidirectional_uart() {
+        let mut masters = Vec::new();
+        let paths = std::array::from_fn(|_| {
+            let (master, mut slave) = tokio_serial::SerialStream::pair().unwrap();
+            slave.set_exclusive(false).unwrap();
+            let path = std::fs::read_link(format!("/proc/self/fd/{}", slave.as_raw_fd())).unwrap();
+            masters.push(master);
+            let path: &'static str =
+                Box::leak(path.to_string_lossy().into_owned().into_boxed_str());
+            path
+        });
+        let serials = web::Data::new(SerialConnections::with_paths([115200; 4], paths));
+        let server = HttpServer::new(move || {
+            App::new()
+                .app_data(serials.clone())
+                .service(web::scope("/api/bmc").configure(crate::serial_service::serial_config))
+        })
+        .workers(1)
+        .bind(("127.0.0.1", 0))
+        .unwrap();
+        let addr = server.addrs()[0];
+        let server = server.run();
+        let handle = server.handle();
+        actix_web::rt::spawn(server);
+        tokio::time::timeout(Duration::from_secs(8),async {
+            let mut socket=tokio::net::TcpStream::connect(addr).await.unwrap();
+            let headers=format!("GET /api/bmc/serial/ws?node=2 HTTP/1.1\r\nHost: {addr}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Protocol: tp2.serial.v1, bearer.test\r\n\r\n");
+            socket.write_all(headers.as_bytes()).await.unwrap();
+            let mut head=vec![];
+            while !head.ends_with(b"\r\n\r\n"){head.push(socket.read_u8().await.unwrap());assert!(head.len()<4096);}
+            let head=String::from_utf8(head).unwrap().to_lowercase();
+            assert!(head.starts_with("http/1.1 101"));
+            assert!(head.contains("sec-websocket-protocol: tp2.serial.v1\r\n"));
+            assert!(!head.contains("bearer.test"));
+            // A masked binary frame with Ctrl+C and CR must reach only Node 3.
+            socket.write_all(&[0x82,0x82,1,2,3,4,3^1,13^2]).await.unwrap();
+            let mut input=[0;2];
+            masters[2].read_exact(&mut input).await.unwrap();
+            assert_eq!(input,[3,13]);
+            masters[2].write_all(b"boot").await.unwrap();
+            let mut output=vec![];
+            while output.len()<4 {
+                let tag=socket.read_u8().await.unwrap();
+                let len=socket.read_u8().await.unwrap();
+                let mut data=vec![0;len as usize];socket.read_exact(&mut data).await.unwrap();
+                if tag==0x82 {output.extend(data);} else {assert_eq!(tag,0x89);}
+            }
+            assert_eq!(output,b"boot");
+        }).await.expect("serial upgrade or byte transfer timed out");
+        handle.stop(false).await;
     }
 }
 

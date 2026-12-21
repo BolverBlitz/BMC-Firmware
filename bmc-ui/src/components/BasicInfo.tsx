@@ -22,7 +22,9 @@ function BasicInfoContent() {
           <span className="text-sm font-semibold lowercase opacity-60">
             {t("about.firmwareVersion")}
           </span>
-          <span className="ml-2 text-sm font-semibold">v{data.version}</span>
+          <span className="ml-2 text-sm font-semibold">
+            v{data.version.replace(/^v+/i, "")}
+          </span>
         </div>
       </div>
     </div>

@@ -74,6 +74,22 @@ where
     fn call(&self, mut request: ServiceRequest) -> Self::Future {
         let service = self.service.clone();
 
+        // The browser WebSocket API cannot set Authorization. Only accept this
+        // alternative carrier on the console endpoint from our own HTTPS UI.
+        if request.path() == "/api/bmc/serial/ws" && request.headers().contains_key(header::ORIGIN)
+        {
+            if !same_origin(&request) {
+                return Box::pin(async move {
+                    forbidden_response(request.request(), "Invalid console origin")
+                });
+            }
+            if !request.headers().contains_key(header::AUTHORIZATION) {
+                if let Some(auth) = browser_auth(&request) {
+                    request.headers_mut().insert(header::AUTHORIZATION, auth);
+                }
+            }
+        }
+
         // drop authentication for requests on loopback interface
         if self.allow_loopback_bypass
             && request
@@ -123,6 +139,64 @@ where
                     .map(ServiceResponse::map_into_left_body)
             }
         })
+    }
+}
+
+fn same_origin(req: &ServiceRequest) -> bool {
+    let value = |k| req.headers().get(k).and_then(|v| v.to_str().ok());
+    match (value(header::ORIGIN), value(header::HOST)) {
+        (Some(origin), Some(host)) => origin.eq_ignore_ascii_case(&format!("https://{host}")),
+        _ => false,
+    }
+}
+
+fn browser_auth(req: &ServiceRequest) -> Option<header::HeaderValue> {
+    let v = req
+        .headers()
+        .get(header::SEC_WEBSOCKET_PROTOCOL)?
+        .to_str()
+        .ok()?;
+    let mut parts = v.split(',').map(str::trim);
+    if parts.next()? != "tp2.serial.v1" {
+        return None;
+    }
+    let token = parts.next()?.strip_prefix("bearer.")?;
+    if parts.next().is_some()
+        || token.len() != 64
+        || !token.bytes().all(|c| c.is_ascii_alphanumeric())
+    {
+        return None;
+    }
+    header::HeaderValue::from_str(&format!("Bearer {token}")).ok()
+}
+
+#[cfg(test)]
+mod console_tests {
+    use super::*;
+    use actix_web::test::TestRequest;
+    #[test]
+    fn protocol_and_origin() {
+        let token = "A".repeat(64);
+        let request = TestRequest::get()
+            .insert_header(("Host", "192.168.0.30"))
+            .insert_header(("Origin", "https://192.168.0.30"))
+            .insert_header((
+                "Sec-WebSocket-Protocol",
+                format!("tp2.serial.v1, bearer.{token}"),
+            ))
+            .to_srv_request();
+        assert!(same_origin(&request));
+        assert_eq!(
+            browser_auth(&request).unwrap().to_str().unwrap(),
+            format!("Bearer {token}")
+        );
+        let other = TestRequest::get()
+            .insert_header(("Host", "192.168.0.30"))
+            .insert_header(("Origin", "https://example.com"))
+            .insert_header(("Sec-WebSocket-Protocol", "tp2.serial.v1, bearer.bad"))
+            .to_srv_request();
+        assert!(!same_origin(&other));
+        assert!(browser_auth(&other).is_none());
     }
 }
 

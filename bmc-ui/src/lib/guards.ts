@@ -1,6 +1,8 @@
 const RETURN_PATHS = [
   "/info",
   "/nodes",
+  "/console",
+  "/switch",
   "/usb",
   "/about",
   "/flash-node",

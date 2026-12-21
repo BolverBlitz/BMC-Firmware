@@ -15,9 +15,8 @@ use super::{
     helpers::{bit_iterator, load_lines, parse_node_power_state},
     NodeId,
 };
-use crate::gpio_output_array;
 use anyhow::Context;
-use gpiod::{Chip, Lines, Output};
+use gpiod::{Chip, Lines, Options, Output};
 use std::path::PathBuf;
 use std::{str::FromStr, time::Duration};
 use tokio::time::sleep;
@@ -63,7 +62,27 @@ impl PowerController {
             .get(PORT4_EN)
             .ok_or(anyhow::anyhow!("cannot find PORT4_EN"))?;
 
-        let enable = gpio_output_array!(chip1, port1, port2, port3, port4);
+        // Requesting GPIOD outputs without OUTPUT_VALUES drives each line low.
+        // On an RK1 that is a shutdown request even while the slot supply stays
+        // enabled. Snapshot all four supplies *before* touching any enable line.
+        let initial = initial_levels(|id| {
+            std::fs::read_to_string(format!("/sys/bus/platform/devices/node{id}-power/state"))
+        })?;
+        let request = |pin, index: usize| {
+            chip1
+                .request_lines(
+                    Options::output([pin])
+                        .values([initial[index]])
+                        .consumer("bmcd-enable"),
+                )
+                .with_context(|| format!("requesting node{}-en", index + 1))
+        };
+        let enable = [
+            request(port1, 0)?,
+            request(port2, 1)?,
+            request(port3, 2)?,
+            request(port4, 3)?,
+        ];
 
         let sysfs_power = fallback_if_not_exist(SYS_LED, SYS_LED_2_0_5);
         let sysfs_reset = fallback_if_not_exist(STATUS_LED, STATUS_LED_2_0_5);
@@ -125,10 +144,34 @@ impl PowerController {
             .context(STATUS_LED)
     }
 
-    /// Read the current node power mask from sysfs. Bit 0 is node 1.
-    pub async fn read_power_mask(&self) -> anyhow::Result<u8> {
+    /// Only the supply state may determine whether cold-boot restore is needed.
+    pub async fn read_supply_mask(&self) -> anyhow::Result<u8> {
         read_sysfs_power_mask().await
     }
+
+    /// Report a node as enabled only when both the supply and EN are high.
+    pub async fn read_power_mask(&self) -> anyhow::Result<u8> {
+        let mut mask = self.read_supply_mask().await?;
+        for (i, line) in self.enable.iter().enumerate() {
+            if line.get_values(0u8)? & 1 == 0 {
+                mask &= !(1 << i);
+            }
+        }
+        Ok(mask)
+    }
+}
+
+fn initial_levels(
+    mut read: impl FnMut(usize) -> std::io::Result<String>,
+) -> anyhow::Result<[bool; 4]> {
+    let mut levels = [false; 4];
+    for (i, level) in levels.iter_mut().enumerate() {
+        let id = i + 1;
+        let state = read(id).with_context(|| format!("cannot read supply for node {id}"))?;
+        *level = parse_node_power_state(&state)
+            .with_context(|| format!("unknown supply state for node {id}"))?;
+    }
+    Ok(levels)
 }
 
 pub async fn read_sysfs_power_mask() -> anyhow::Result<u8> {
@@ -138,7 +181,9 @@ pub async fn read_sysfs_power_mask() -> anyhow::Result<u8> {
         let value = tokio::fs::read_to_string(&sys_path)
             .await
             .with_context(|| sys_path.clone())?;
-        if parse_node_power_state(&value).unwrap_or(false) {
+        if parse_node_power_state(&value)
+            .with_context(|| format!("unknown supply state for node {node_id}"))?
+        {
             mask |= 1 << (node_id - 1);
         }
     }
@@ -163,4 +208,31 @@ fn fallback_if_not_exist(sysfs: &str, fallback: &str) -> PathBuf {
         tracing::info!("power led: falling back to {}", fallback);
     }
     sysfs
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn preserve_each_slot_at_gpio_request_time() {
+        for mask in 0u8..16 {
+            let levels = initial_levels(|id| {
+                Ok(if mask & (1 << (id - 1)) != 0 {
+                    "enabled\n"
+                } else {
+                    "disabled\n"
+                }
+                .into())
+            })
+            .unwrap();
+            for (i, value) in levels.into_iter().enumerate() {
+                assert_eq!(value, (mask & (1 << i)) != 0);
+            }
+        }
+    }
+    #[test]
+    fn unknown_or_missing_slot_must_not_default_low() {
+        assert!(initial_levels(|_| Ok("unknown".into())).is_err());
+        assert!(initial_levels(|_| Err(std::io::ErrorKind::NotFound.into())).is_err());
+    }
 }
