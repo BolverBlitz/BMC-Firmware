@@ -14,10 +14,6 @@ on:
           - info
           - debug
           - trace
-      bmcd_version:
-        description: "BMC daemon version"
-        required: false
-        type: string
 
   pull_request:
     branches: ["master"]
@@ -28,6 +24,30 @@ on:
       - "*"
 
 jobs:
+  components:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: bmc-ui/.nvmrc
+          cache: npm
+          cache-dependency-path: bmc-ui/package-lock.json
+      - name: Test and build the web interface
+        working-directory: bmc-ui
+        run: |
+          npm ci --no-fund --no-audit
+          npm test
+          npm run lint
+          npm run build
+      - name: Check the daemon, CLI and switch policy
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libusb-1.0-0-dev libssl-dev pkg-config
+          cargo test --locked --manifest-path bmcd/Cargo.toml -p bmcd
+          cargo build --locked --manifest-path tpi/Cargo.toml --features localhost,native-tls
+          bash webui/tests/qos.sh
+
   build:
     runs-on: ubuntu-latest
     env:
@@ -46,12 +66,7 @@ jobs:
 
       - name: get version
         run: |
-          echo "BUILD_VERSION=$(git describe --tags --always)" >> $GITHUB_ENV
-
-      - name: conditional bmcd version injection
-        if: inputs.bmcd_version != ''
-        run: |
-          sed -ir 's#^BMCD_VERSION.*#BMCD_VERSION=${{ inputs.bmcd_version }}#g' ${{ github.workspace }}/tp2bmc/package/bmcd/bmcd.mk
+          echo "BUILD_VERSION=$(git describe --first-parent --tags --always)" >> $GITHUB_ENV
 
       - uses: docker/setup-buildx-action@v3
       - uses: docker/build-push-action@v6

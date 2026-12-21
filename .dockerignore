@@ -1,1 +1,6 @@
 buildroot
+buildroot-*
+tmp
+dist
+**/node_modules
+**/target

@@ -1,0 +1,9 @@
+*.sh text eol=lf
+kernel/S93tp2qos text eol=lf
+kernel/*.h text eol=lf
+tests/qos.c text eol=lf
+install/S93tp2web text eol=lf
+*.patch text eol=lf
+*.py text eol=lf
+tests/gpio.c text eol=lf
+tests/gpio.rs text eol=lf

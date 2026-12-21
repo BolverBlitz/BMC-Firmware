@@ -5,6 +5,8 @@ buildroot-*
 .devcontainer/.bash_history
 dist
 wip
+/tmp/
+__pycache__/
 .idea
 
 # Local patch-audit helpers — keep locally, not in public PRs.

@@ -1,0 +1,6 @@
+#!/bin/sh
+# Install only after a successful RAM test. Leave a changed firmware untouched.
+if [ "$1" = start ] && [ -f /opt/tp2-web/control.sh ]; then
+    /bin/sh /opt/tp2-web/control.sh boot
+fi
+exit 0

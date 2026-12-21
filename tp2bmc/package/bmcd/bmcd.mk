@@ -3,8 +3,11 @@
 # bmcd
 ###########################################################
 
-BMCD_VERSION = f3b8f37d9d20ab366136c9f098691deb95d77d01
-BMCD_SITE = $(call github,danste22,bmcd,$(BMCD_VERSION))
+BMCD_VERSION = local
+BMCD_SITE = $(TP2BMC_ROOT)/bmcd
+BMCD_SITE_METHOD = local
+BMCD_OVERRIDE_SRCDIR_RSYNC_EXCLUSIONS = --exclude=/target
+BMCD_PRE_BUILD_HOOKS += TP2BMC_FETCH_CRATES
 BMCD_LICENSE = Apache-2.0
 BMCD_LICENSE_FILES = LICENSE
 BMCD_DEPENDENCIES += libopenssl
@@ -15,6 +18,7 @@ BMCD_CARGO_ENV += CC_armv7_unknown_linux_gnueabi="arm-linux-gcc"
 define BMCD_INSTALL_TARGET_CMDS
 	cd $(BMCD_SRCDIR) && \
 	$(TARGET_MAKE_ENV) \
+		$(TARGET_CONFIGURE_OPTS) \
 		$(PKG_CARGO_ENV) \
 		$(BMCD_CARGO_ENV) \
 		cargo install \

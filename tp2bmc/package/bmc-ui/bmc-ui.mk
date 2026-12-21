@@ -3,14 +3,23 @@
 # bmc-ui
 ###########################################################
 
-BMC_UI_VERSION = v3.3.8
-BMC_UI_SITE = https://github.com/danste22/BMC-UI/releases/download/$(BMC_UI_VERSION)
+BMC_UI_VERSION = local
+BMC_UI_SITE = $(TP2BMC_ROOT)/bmc-ui
+BMC_UI_SITE_METHOD = local
+BMC_UI_OVERRIDE_SRCDIR_RSYNC_EXCLUSIONS = --exclude=/node_modules --exclude=/dist \
+	--exclude=/test-results --exclude=/playwright-report
+BMC_UI_DEPENDENCIES = host-nodejs
 BMC_UI_LICENSE = GPL-2.0
 BMC_UI_LICENSE_FILES = LICENSE
+
+define BMC_UI_BUILD_CMDS
+	cd $(@D) && $(HOST_MAKE_ENV) npm ci --no-fund --no-audit
+	cd $(@D) && $(HOST_MAKE_ENV) npm run build
+endef
+
 define BMC_UI_INSTALL_TARGET_CMDS
-	mkdir -p $(TARGET_DIR)/srv/bmcd/www/
-	cp -r $(BMC_UI_SRCDIR)* $(TARGET_DIR)/srv/bmcd/www/
-	chmod 755 $(TARGET_DIR)/srv/bmcd/www/
+	$(INSTALL) -d -m 755 $(TARGET_DIR)/srv/bmcd/www
+	rsync -a --delete $(@D)/dist/ $(TARGET_DIR)/srv/bmcd/www/
 endef
 
 $(eval $(generic-package))

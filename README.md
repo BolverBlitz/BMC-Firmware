@@ -1,4 +1,4 @@
-# Official Turing Pi BMC firmware
+# Turing Pi BMC firmware monorepo
 
 ![GitHub Workflow
 Status](https://img.shields.io/github/actions/workflow/status/turing-machines/BMC-firmware/build.yml?branch=master&style=for-the-badge)
@@ -8,14 +8,45 @@ stacks and AI inference at the edge. Find out more on our
 [website](https://turingpi.com).
 
 The firmware is based on a **Linux** kernel (version pinned in [this table](#versions-defined-in-this-repository)) and hosts a web interface with a
-REST API to control and manage the board. The packages
-[bmcd](https://www.github.com/turing-machines/bmcd),
-[tpi](https://github.com/turing-machines/tpi) and
-[bmc-ui](https://github.com/turing-machines/BMC-UI) are part of the firmware and
-facilitate most of this functionality.
+REST API to control and manage the board. The firmware build uses this
+checkout's [bmcd daemon](bmcd/), [tpi CLI](tpi/) and [web interface](bmc-ui/).
+
+## Local components
+
+This branch builds on [community firmware v2.3.0](https://github.com/danste22/Turing-pi-BMC-Firmware/tree/5901709f25643613527efaa82f1162eb28204fd6).
+A normal clone includes all three application trees and their licenses. Each was
+imported with its Git history using `git subtree`. Edit the files directly.
+The UI and daemon changes from the former overlay patches are already included.
+
+| Directory | Imported revision | Development check from that directory |
+| --- | --- | --- |
+| [bmc-ui](bmc-ui/) | [danste22/BMC-UI v3.3.8](https://github.com/danste22/BMC-UI/tree/1da766b2fb6979b92d2f8cf1612376ac66842ea0) | `npm ci && npm test && npm run lint && npm run build` with Node 24 |
+| [bmcd](bmcd/) | [danste22/bmcd e3ee994](https://github.com/danste22/bmcd/tree/e3ee994d7ec65fe54f0a1f5922f9956c754fd268) | `cargo test --locked -p bmcd` on Linux with libusb, OpenSSL and pkg-config |
+| [tpi](tpi/) | [turing-machines/tpi f9a5d58](https://github.com/turing-machines/tpi/tree/f9a5d58f42428f861693bdeac5acc0171872d807) | `cargo build --locked --features localhost,native-tls` |
+
+The [firmware build](#quickstart) copies these sources into Buildroot's build
+directory. A cold cache requires network access for toolchains and locked npm
+and Cargo dependencies. Only the UI's production `dist/` goes into
+`/srv/bmcd/www/`. After local edits, run e.g. `make -C buildroot bmcd-rebuild`
+and then `bash scripts/build.sh` to recreate the images. Use `bmc-ui-rebuild`
+or `tpi-rebuild` for the other components. For removed or renamed files,
+use the package's `-dirclean` target before rebuilding to clear stale copies.
+
+For the optional standalone overlay, run `bash webui/build.sh` from the root.
+See [overlay prerequisites and tests](webui/README.md) and the separate
+[experimental switch kernel and OTA instructions](webui/kernel/BUILD.md).
+The standard firmware build leaves that experimental kernel extension disabled.
+
+To update an imported component, start with a clean branch and review the
+upstream changes and lockfile. For example, run
+`git subtree pull --prefix=bmc-ui https://github.com/danste22/BMC-UI.git main`
+and rerun the component checks. The revision links above record the initial
+import. Nested GitHub workflows describe the upstream projects. Only workflows
+under the [root workflow directory](.github/workflows/) run here.
 
 ## Table of Contents
 
+- [Local components](#local-components)
 - [Table of Contents](#table-of-contents)
 - [Reporting issues \& requesting features](#reporting-issues--requesting-features)
 - [BMC chip specs](#bmc-chip-specs)
@@ -917,10 +948,10 @@ firmware-complete on this line).
 | **Buildroot**                          | **`2026.08`** in [`scripts/configure.sh`](scripts/configure.sh) (`BUILDROOT_VER`)                                                                                       |
 | **Linux kernel**                       | **`6.18.50`** in [`tp2bmc/configs/tp2bmc_defconfig`](tp2bmc/configs/tp2bmc_defconfig) (`BR2_LINUX_KERNEL_CUSTOM_VERSION_VALUE`)                                        |
 | **U-Boot**                             | **2026.07** in [`tp2bmc/configs/tp2bmc_defconfig`](tp2bmc/configs/tp2bmc_defconfig) (`BR2_TARGET_UBOOT_CUSTOM_VERSION_VALUE`) plus in-tree patches under [`tp2bmc/patches/uboot/`](tp2bmc/patches/uboot/). On **v2.5+** boards with a valid EEPROM, U-Boot expands the `ubi` window to **255 MiB** so the installer layout attaches; v2.3/v2.4 keep **127 MiB**. |
-| **bmcd**                               | `v2.3.4` in [`tp2bmc/package/bmcd/bmcd.mk`](tp2bmc/package/bmcd/bmcd.mk) (`BMCD_VERSION`)                                                                              |
-| **BMC-UI** (static Web UI)             | `v3.3.6` in [`tp2bmc/package/bmc-ui/bmc-ui.mk`](tp2bmc/package/bmc-ui/bmc-ui.mk) (`BMC_UI_VERSION`)                                                                    |
+| **bmcd**                               | [Daemon package manifest](bmcd/bmcd/Cargo.toml) in this checkout |
+| **BMC-UI** (static Web UI)             | [UI package manifest](bmc-ui/package.json) in this checkout |
 | **BMC-Installer** (recovery / SD init) | Git `eef33d0f72728831650ab4d04b5225993f002b31` in [`tp2bmc/package/bmc_installer/bmc_installer.mk`](tp2bmc/package/bmc_installer/bmc_installer.mk)                     |
-| **`tpi` CLI**                          | Git `f9a5d58f42428f861693bdeac5acc0171872d807` in [`tp2bmc/package/tpi/tpi.mk`](tp2bmc/package/tpi/tpi.mk) (`TPI_VERSION`)                                             |
+| **`tpi` CLI**                          | [CLI package manifest](tpi/Cargo.toml) in this checkout |
 | **Raspberry Pi `usbboot` helper**      | `2021.07.01` in [`tp2bmc/package/raspberrypi-target-usbboot/raspberrypi-target-usbboot.mk`](tp2bmc/package/raspberrypi-target-usbboot/raspberrypi-target-usbboot.mk)   |
 
 Other user-visible tools (**OpenSSH**, **Chrony**, **tcpdump**, **GNU screen**, **htop**, **tree**, **BusyBox** (including **syslogd** with optional remote forwarding and a **tree** applet if GNU tree is dropped), **Avahi**, **mtd-utils**, **e2fsprogs**, **sudo**, **iptables**, etc.) are **not** re-versioned in this repo: their versions come from the **Buildroot release tarball** you unpack with `./scripts/configure.sh`. To see the exact upstream version Buildroot selected for, say, OpenSSH, open `buildroot/package/openssh/openssh.mk` in your Buildroot tree after unpacking, or inspect the matching directory under `output/build/` after a build (e.g. `openssh-9.x`). **strace** and **gdbserver** are not in this image (they were never on [master](https://github.com/turing-machines/BMC-Firmware/blob/master/tp2bmc/configs/tp2bmc_defconfig)).

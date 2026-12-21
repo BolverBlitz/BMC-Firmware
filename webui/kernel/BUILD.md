@@ -1,0 +1,38 @@
+# RTL8370MB-CG test build
+
+This is an experimental downstream patch set for [community v2.3.0](https://github.com/danste22/Turing-pi-BMC-Firmware/releases/tag/v2.3.0), commit `5901709f25643613527efaa82f1162eb28204fd6`, Linux 6.18.50. It uses the original Device Trees, including the locked overlay, and the previously checked U-Boot 2024 trial script. It does not update U-Boot. See [the hardware test plan](TEST.md) before considering installation.
+
+## Kernel
+
+Use an unmodified Linux 6.18.50 tree, this repository, an ARM EABI cross toolchain and a copy of the running 6.18.50 kernel configuration obtained with `zcat /proc/config.gz`. The built test image uses the kernel.org ARM GNU EABI GCC 15.3.0 toolchain. Build outside a Git working tree so that the kernel release stays exactly 6.18.50.
+
+```sh
+export CROSS_COMPILE=/path/to/bin/arm-linux-gnueabi-
+bash webui/kernel/build-linux.sh "$LINUX" "$PWD" "$CONFIG"
+bash webui/tests/qos.sh
+```
+
+The sysfs attributes on the switch platform device are created only for the Turing Pi compatible and chip ID 0x6368 version 0x0010. No user-controlled register numbers are accepted. A port profile contains six ordered rows of name, ingress kbit/s, egress kbit/s and priority. A single write stages a 120-second trial. The first line of the readback is either `idle` or `pending SECONDS ID`. The kernel accepts `confirm ID` and `revert ID` for the current unexpired transaction. The boot service applies a saved profile only if its readback matches. The web service prevents simultaneous VLAN and port policy trials. Initial values are read before exposing the interface. Zero limits restore the corresponding original fields. Enabling priority selects a shared decision table and the eight-queue map. Other software must not simultaneously program these tables.
+
+The host test builds the policy, parsing, timeout and store functions against fake registers, including failed writes. It cannot verify the register interpretation on physical silicon. Register references include the [Realtek port rate interfaces](https://github.com/shiroichiheisen/Realtek-Unmanaged-Switch-Arduino-Library/blob/main/rate.c), [register definitions](https://github.com/shiroichiheisen/Realtek-Unmanaged-Switch-Arduino-Library/blob/main/rtl8367c_reg.h) and the [Linux QoS proposal](https://lists.openwall.net/linux-kernel/2026/11/16/3335). No vendor driver is linked or shipped.
+
+## Daemon and UI
+
+Build [the local UI](../../bmc-ui/) with `npm ci` and `npm run build` inside `bmc-ui/`. For the OTA variant use a soft-float ARMv7 EABI toolchain with the target sysroot, target OpenSSL 3.6 headers and libraries. Use the Cargo target variables from [build.sh](../build.sh) with a suitable linker and set `ARMV7_UNKNOWN_LINUX_GNUEABI_OPENSSL_STATIC=0`, `ARMV7_UNKNOWN_LINUX_GNUEABI_OPENSSL_LIB_DIR` and `ARMV7_UNKNOWN_LINUX_GNUEABI_OPENSSL_INCLUDE_DIR`. Run the following inside [the daemon workspace](../../bmcd/).
+
+```sh
+cargo test --locked -p bmcd
+cargo build --locked --release --target armv7-unknown-linux-gnueabi -p bmcd
+```
+
+The standalone overlay build vendors OpenSSL. For this OTA, dynamic linking against the target libraries saves space and permits the existing firmware libraries to service both the daemon and other programs. Verify immediate symbol resolution under QEMU with the extracted target rootfs and `LD_BIND_NOW=1`.
+
+## Offline packaging
+
+Install fakeroot, GCC, Python 3 and erofs-utils with LZ4HC support. Pass the original local U-Boot 2024 **trial** OTA, the patched Linux build tree, the ARM daemon, the Vite dist directory and a new output filename.
+
+```sh
+bash webui/kernel/package-ota.sh "$BASE" "$LINUX" "$DAEMON" "$UI_DIST" "$OUTPUT"
+```
+
+The script pins the input digest, uses Linux libfdt to update the external kernel payload, checks the FIT hashes and board configurations, replaces the four existing kernel modules, adds the boot hook and embeds the UI and daemon in EROFS. It enforces the 370-LEB size limit and compares every staged entry against a fresh extraction. It leaves the working directory in the location printed at startup for inspection. No upload or device write occurs.
