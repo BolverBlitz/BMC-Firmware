@@ -152,7 +152,7 @@ impl Series {
         // Always include the latest half-second sample, even for odd lengths.
         self.rates
             .iter()
-            .skip(usize::from(self.rates.len() % 2 == 0))
+            .skip(usize::from(self.rates.len().is_multiple_of(2)))
             .step_by(2)
             .copied()
             .collect()

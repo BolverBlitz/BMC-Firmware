@@ -1,5 +1,7 @@
 # Turing Pi BMC firmware monorepo
 
+[OTA-Firmware bauen – Kurzanleitung auf Deutsch](OTA.md)
+
 ![GitHub Workflow
 Status](https://img.shields.io/github/actions/workflow/status/turing-machines/BMC-firmware/build.yml?branch=master&style=for-the-badge)
 
@@ -369,7 +371,7 @@ Instead of manually configuring the environment you can choose to run `.coder/bo
 ```shell
 # install packages needed for build
 sudo apt-get -y install \
-  build-essential subversion git-core \
+  build-essential subversion git-core rsync bc bison cpio file python3 wget \
   libncurses5-dev zlib1g-dev gawk flex quilt libssl-dev xsltproc \
   libxml-parser-perl mercurial bzr ecj cvs unzip zlib1g-dev \
   libstdc++6 libncurses-dev u-boot-tools mkbootimg
