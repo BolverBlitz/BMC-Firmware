@@ -26,6 +26,7 @@ export default function SystemAbout() {
     i18n: { language },
   } = useTranslation();
   const { data } = useAboutTabData(true);
+  const revision = data.board_revision.trim().replace(/^v+/i, "");
 
   const timeAgo = useMemo(() => new TimeAgo(language), [language]);
 
@@ -53,7 +54,8 @@ export default function SystemAbout() {
           </span>
         </TableItem>
         <TableItem term={t("about.boardModel")}>
-          {data.board_model} (v{data.board_revision})
+          {data.board_model}
+          {revision && ` (v${revision})`}
         </TableItem>
         <TableItem term={t("about.hostname")}>{data.hostname}</TableItem>
         <TableItem

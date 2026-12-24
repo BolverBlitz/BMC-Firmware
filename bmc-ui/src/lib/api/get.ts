@@ -49,6 +49,10 @@ export interface InfoTabResponse {
   storage: { name: string; total_bytes: number; bytes_free: number }[];
 }
 
+export interface TemperatureResponse {
+  cpu_millicelsius: number | null;
+}
+
 interface CoolingDevice {
   device: string;
   max_speed: number;
@@ -195,6 +199,26 @@ export function useFirmwareStatusQuery(enabled: boolean) {
     },
     refetchInterval: 1000, // Refetch every 1 second
     enabled, // Enable/disable the query based on the provided boolean value
+  });
+}
+
+export function useBmcTemperature() {
+  const api = useAxiosWithAuth();
+
+  return useQuery({
+    queryKey: ["bmcTemperature"],
+    refetchInterval: 3000,
+    networkMode: "always",
+    retry: false,
+    gcTime: 0,
+    queryFn: async ({ signal }) => {
+      const { data } = await api.get<APIResponse<TemperatureResponse>>("/bmc", {
+        params: { opt: "get", type: "temperature" },
+        timeout: 2500,
+        signal,
+      });
+      return data.response[0].result.cpu_millicelsius;
+    },
   });
 }
 

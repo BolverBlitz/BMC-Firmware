@@ -17,7 +17,8 @@ use crate::api::into_legacy_response::{LegacyResult, Null};
 use crate::app::bmc_application::NodeInfo;
 use crate::app::bmc_application::{BmcApplication, UsbConfig};
 use crate::app::bmc_info::{
-    get_fs_stat, get_ipv4_address, get_mac_address, get_net_interfaces, get_storage_info,
+    cpu_temperature_millicelsius, get_fs_stat, get_ipv4_address, get_mac_address,
+    get_net_interfaces, get_storage_info,
 };
 use crate::app::transfer_action::InitializeTransfer;
 use crate::app::transfer_action::UpgradeCommand;
@@ -280,6 +281,9 @@ async fn api_entry(
         ("usb_node1", true) => set_node1_usb_mode(bmc, query).await.into(),
         ("usb_node1", false) => get_node1_usb_mode(bmc).await.into(),
         ("info", false) => get_info().await.into(),
+        ("temperature", false) => get_temperature(Path::new("/sys/class/thermal"))
+            .await
+            .into(),
         ("cooling", false) => get_cooling_info().await.into(),
         ("cooling", true) => set_cooling_info(bmc, query).await.into(),
         ("about", false) => get_about().await.into(),
@@ -412,6 +416,10 @@ async fn get_about() -> impl Into<LegacyResponse> {
         build_time::build_time_utc!("%Y-%m-%d %H:%M:%S-00:00"),
         current_boot_mode().await,
     )
+}
+
+async fn get_temperature(thermal: &Path) -> serde_json::Value {
+    json!({ "cpu_millicelsius": cpu_temperature_millicelsius(thermal).await })
 }
 
 async fn get_info() -> impl Into<LegacyResponse> {
@@ -962,6 +970,34 @@ async fn return_transfer_error(ss: web::Data<StreamingDataService>) -> impl Into
 mod test {
 
     use super::*;
+
+    #[actix_web::test]
+    async fn temperature_uses_only_the_cpu_zone_and_drops_invalid_readings() {
+        use std::fs;
+        let root = tempfile::tempdir().unwrap();
+        let thermal = root.path();
+        let other = thermal.join("thermal_zone0");
+        fs::create_dir(&other).unwrap();
+        fs::write(other.join("type"), "gpu-thermal\n").unwrap();
+        fs::write(other.join("temp"), "65000\n").unwrap();
+        let missing = json!({ "cpu_millicelsius": null });
+        assert_eq!(get_temperature(thermal).await, missing);
+        let cpu = thermal.join("thermal_zone7");
+        fs::create_dir(&cpu).unwrap();
+        fs::write(cpu.join("type"), "cpu-thermal\n").unwrap();
+        assert_eq!(get_temperature(thermal).await, missing);
+        for value in [48500, 0, -2500, 100000] {
+            fs::write(cpu.join("temp"), format!("{value}\n")).unwrap();
+            assert_eq!(
+                get_temperature(thermal).await,
+                json!({ "cpu_millicelsius": value })
+            );
+        }
+        for invalid in ["", "bad", "-274000", "999999"] {
+            fs::write(cpu.join("temp"), invalid).unwrap();
+            assert_eq!(get_temperature(thermal).await, missing);
+        }
+    }
 
     fn multipart(data: &[u8], end: &[u8]) -> Multipart {
         use actix_web::http::header::{HeaderMap, HeaderValue, CONTENT_TYPE};

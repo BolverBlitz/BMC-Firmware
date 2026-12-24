@@ -25,8 +25,8 @@ const state = { uploadDone: false, users: [builtinUser] };
 
 const ABOUT = {
   boot_mode: "trial",
-  board_model: "Turing RK1 / Turing Pi 2.5",
-  board_revision: "1.0",
+  board_model: "TuringPi2",
+  board_revision: "v2.5.2",
   hostname: "turingpi",
   api: "1.1",
   version: "2.3.4", // firmware (os-release VERSION)
@@ -157,6 +157,8 @@ const server = createServer(async (req, res) => {
   }
   if (opt === "get" && ty === "usb_node1") return send(res, 200, wrap(false));
   if (opt === "get" && ty === "cooling") return send(res, 200, wrap([]));
+  if (opt === "get" && ty === "temperature")
+    return send(res, 200, wrap({ cpu_millicelsius: 48500 }));
   if (opt === "get" && ty === "info")
     return send(res, 200, wrap({ ip: [], storage: [] }));
   if (opt === "get" && ty === "node_info") {

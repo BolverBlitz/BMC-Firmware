@@ -1,5 +1,6 @@
 import { createLazyFileRoute } from "@tanstack/react-router";
 import { filesize } from "filesize";
+import { Thermometer } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -11,7 +12,11 @@ import { Progress } from "@/components/ui/progress";
 import { Slider } from "@/components/ui/slider";
 import { useToast } from "@/hooks/use-toast";
 import { useBackupMutation } from "@/lib/api/file";
-import { useCoolingDevicesQuery, useInfoTabData } from "@/lib/api/get";
+import {
+  useBmcTemperature,
+  useCoolingDevicesQuery,
+  useInfoTabData,
+} from "@/lib/api/get";
 import {
   useCoolingDeviceMutation,
   useNetworkResetMutation,
@@ -41,6 +46,45 @@ export const Route = createLazyFileRoute("/_tabLayout/info")({
   errorComponent: () => <div>Error loading Info</div>,
   pendingComponent: InfoSkeleton,
 });
+
+function BmcTemperature() {
+  const { t, i18n } = useTranslation();
+  const { data, isError, isPending } = useBmcTemperature();
+  const value =
+    !isError && typeof data === "number" && Number.isFinite(data) ? data : null;
+  // Match the passive and critical trips of the T113-S3 cpu-thermal zone.
+  const critical = value !== null && value >= 100000;
+  const high = value !== null && value >= 85000;
+  const color = critical
+    ? "bg-red-100 text-red-800 dark:bg-red-950 dark:text-red-200"
+    : high
+      ? "bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-200"
+      : "bg-neutral-100 text-neutral-800 dark:bg-neutral-800 dark:text-neutral-100";
+
+  return (
+    <div className="flex flex-wrap items-center gap-2 text-sm">
+      <span className="font-medium">{t("info.bmcTemperature")}</span>
+      <span
+        className={`inline-flex items-center gap-1 rounded-md px-2 py-1 font-semibold tabular-nums ${color}`}
+      >
+        <Thermometer className="size-4" aria-hidden="true" />
+        {isPending
+          ? "…"
+          : value === null
+            ? t("info.temperatureUnavailable")
+            : `${(value / 1000).toLocaleString(i18n.language, { minimumFractionDigits: 1, maximumFractionDigits: 1 })} °C`}
+        {high && (
+          <span>
+            ·{" "}
+            {critical
+              ? t("info.temperatureCritical")
+              : t("info.temperatureHigh")}
+          </span>
+        )}
+      </span>
+    </div>
+  );
+}
 
 function Info() {
   const { t } = useTranslation();
@@ -153,10 +197,15 @@ function Info() {
         </div>
       </div>
 
-      {coolingDevices.length > 0 && (
-        <div>
-          <div className="mb-6 text-lg font-bold">{t("info.fanControl")}</div>
-          <div className="space-y-4">
+      <div>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          {coolingDevices.length > 0 && (
+            <div className="text-lg font-bold">{t("info.fanControl")}</div>
+          )}
+          <BmcTemperature />
+        </div>
+        {coolingDevices.length > 0 && (
+          <div className="mt-6 space-y-4">
             {coolingDevices.map((coolingDevice) => {
               return (
                 <div
@@ -198,8 +247,8 @@ function Info() {
               );
             })}
           </div>
-        </div>
-      )}
+        )}
+      </div>
 
       <div>
         <div className="mb-6 text-lg font-bold">

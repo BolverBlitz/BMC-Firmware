@@ -11,12 +11,22 @@ import {
   passwordOnlyUsersFixture,
   powerFixture,
   switchFixture,
+  temperatureFixture,
   usbFixture,
   usersFixture,
   wrapResult,
 } from "./bmcd-fixtures";
 
 describe("bmcd response contracts", () => {
+  it("reports CPU temperature in millidegrees or null when unavailable", () => {
+    expect(wrapResult(temperatureFixture).response[0].result).toEqual({
+      cpu_millicelsius: 48500,
+    });
+    expect(
+      wrapResult({ cpu_millicelsius: null }).response[0].result.cpu_millicelsius
+    ).toBeNull();
+  });
+
   it("keeps configured speeds separate from the negotiated link rates", () => {
     const { current, candidate, links } = switchFixture;
     expect(current).not.toHaveProperty("speeds");

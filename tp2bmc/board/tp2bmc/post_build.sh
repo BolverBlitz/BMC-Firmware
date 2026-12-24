@@ -8,6 +8,8 @@ CHECK_SPI_IMG="${TP2BMC_DIR}/scripts/check_spi_boot_image.sh"
 # shellcheck source=uboot_build_dir.sh
 source "${BOARD_DIR}/uboot_build_dir.sh"
 
+bash "${TP2BMC_DIR}/scripts/stamp-firmware-version.sh" "$TARGET_DIR"
+
 # buildroots uboot-tools are ancient. Use the one from our uboot build.
 pin="$(tp2bmc_uboot_pin "${TP2BMC_DIR}/configs/tp2bmc_defconfig")"
 if ! uboot_build="$(tp2bmc_uboot_resolve_dir "${BUILD_DIR}" "${pin}")"; then
@@ -65,6 +67,10 @@ for dtb in "${fit_dtbs[@]}"; do
 	src="${linux_dts_dir}/${dtb}"
 	if [[ ! -f "$src" ]]; then
 		echo "error: failed to build ${src}" >&2
+		exit 1
+	fi
+	if [[ $dtb == *-v*.dtb ]] && ! "${HOST_DIR}/bin/fdtget" "$src" /thermal-zones/cpu-thermal thermal-sensors >/dev/null; then
+		echo "error: $dtb lacks the BMC thermal zone. Run make linux-dirclean and rebuild." >&2
 		exit 1
 	fi
 	install -D -m 0644 "$src" "${BINARIES_DIR}/${dtb}"

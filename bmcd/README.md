@@ -78,6 +78,13 @@ OpenSSH reads the managed public keys from
 `sshd_config` files must include both paths in `AuthorizedKeysFile` to use managed
 keys alongside existing keys.
 
+## BMC temperature
+
+`GET /api/bmc?opt=get&type=temperature` returns the BMC CPU temperature
+in millidegrees Celsius, for example `{"response":[{"result":{"cpu_millicelsius":48500}}]}`.
+The value is `null` if the `cpu-thermal` zone is missing or unreadable or the
+reading is invalid. The endpoint is read-only and independent of the fan setting.
+
 ## Node power
 
 `GET /api/bmc?opt=get&type=power` returns a one-element result array with

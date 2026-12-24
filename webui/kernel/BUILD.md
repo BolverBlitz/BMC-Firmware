@@ -1,6 +1,6 @@
 # RTL8370MB-CG test build
 
-This is an experimental downstream patch set for [community v2.3.0](https://github.com/danste22/Turing-pi-BMC-Firmware/releases/tag/v2.3.0), commit `5901709f25643613527efaa82f1162eb28204fd6`, Linux 6.18.50. It uses the original Device Trees, including the locked overlay, and the previously checked U-Boot 2024 trial script. It does not update U-Boot. See [the hardware test plan](TEST.md) before considering installation.
+This is an experimental downstream patch set for [community v2.3.0](https://github.com/danste22/Turing-pi-BMC-Firmware/releases/tag/v2.3.0), commit `5901709f25643613527efaa82f1162eb28204fd6`, Linux 6.18.50. It rebuilds the four board Device Trees with the [upstream T113 CPU thermal zone](https://github.com/torvalds/linux/commit/f36e738549d483878ebf4cc9826c46d9dc4aa496) and retains the locked overlay and U-Boot 2024 trial script. It does not update U-Boot. See [the hardware test plan](TEST.md) before considering installation.
 
 ## Kernel
 
@@ -35,4 +35,6 @@ Install fakeroot, GCC, Python 3 and erofs-utils with LZ4HC support. Pass the ori
 bash webui/kernel/package-ota.sh "$BASE" "$LINUX" "$DAEMON" "$UI_DIST" "$OUTPUT"
 ```
 
-The script pins the input digest, uses Linux libfdt to update the external kernel payload, checks the FIT hashes and board configurations, replaces the four existing kernel modules, adds the boot hook and embeds the UI and daemon in EROFS. It enforces the 370-LEB size limit and compares every staged entry against a fresh extraction. It leaves the working directory in the location printed at startup for inspection. No upload or device write occurs.
+The script pins the input digest, uses Linux libfdt to update the external kernel and DTB payloads, checks the FIT hashes and board configurations, replaces the four existing kernel modules, adds the boot hook and embeds the UI and daemon in EROFS. It enforces the 370-LEB size limit and compares every staged entry against a fresh extraction. It leaves the working directory in the location printed at startup for inspection. No upload or device write occurs.
+
+For the [thermal trial](../../OTA.md), `scripts/build-trial-ota.sh --thermal` passes `--thermal` to both scripts. This uses the pinned December 22 QoS image, compiles just the board DTBs from Linux, and retains the original kernel and modules. Its built-in sun8i thermal driver reads the T113-S3 calibration cell from the SID. The temperature is available in millidegrees Celsius under the `cpu-thermal` zone. The trial kernel has CPU frequency scaling disabled, so the passive trip alone does not provide CPU throttling.

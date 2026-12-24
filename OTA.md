@@ -2,7 +2,40 @@
 
 ## Für unser Testboard mit U-Boot 2024.01
 
+### Firmware v2.4.0 mit BMC-Temperatursensor
+
+```powershell
+wsl.exe -d Ubuntu-22.04 -- bash -lc "bash scripts/build-trial-ota.sh --thermal"
+```
+
+Der Testbuild nutzt die geprüfte Basis vom 22.12.2026 und die vorbereitete
+WSL-Umgebung unter `~/rkweb`. Er baut die WebUI, bmcd mit `password-only` und
+die vier Board-Device-Trees für Linux 6.18.50. Kernel, Module, Startskript,
+Schreibschutz-Overlay, SSH- und Netzwerkkonfiguration bleiben erhalten.
+Das Ergebnis liegt unter `dist/TP2-Monorepo/TP2-v2.4.0-Uboot2024-Thermal-TEST-*.tpu`.
+Die Firmware-Version stammt aus [tp2bmc/VERSION](tp2bmc/VERSION).
+
+Vor dem Upload den [Teststart und die Rückfallversion prüfen](webui/kernel/TEST.md).
+Nach dem Booten lässt sich die CPU-Temperatur des BMC per SSH auslesen.
+Die Nummer der Thermal-Zone kann sich ändern.
+
+```sh
+for zone in /sys/class/thermal/thermal_zone*; do
+    [ "$(cat "$zone/type" 2>/dev/null)" = cpu-thermal ] || continue
+    awk '{printf "BMC %.1f °C\n", $1 / 1000}' "$zone/temp"
+done
+```
+
+Unter **Info → Lüftersteuerung** aktualisiert die WebUI die BMC-Temperatur
+alle drei Sekunden. Ab 85 °C erscheint „Hoch“, ab 100 °C „Kritisch“.
+Ohne Lüfter bleibt die Temperatur als eigene Zeile sichtbar. Bei „Nicht verfügbar“
+die Messung per SSH und die Kernelmeldungen mit
+`dmesg | grep -Ei 'thermal|ths|calibrat'` prüfen.
+
 ### Benutzerverwaltung auf dem Stand vom 22.12.2026
+
+Der ältere Modus `--users-only` behält die Device Trees und die Versionsangabe
+der Basis bei. Für den Temperatursensor ist `--thermal` erforderlich.
 
 Im Projektordner in PowerShell ausführen. Für den ersten Build ist Internetzugang nötig.
 
@@ -71,7 +104,7 @@ und den aktiven Startmodus vor dem Upload erneut prüfen.
 wsl.exe -d Ubuntu-22.04 -- bash -lc "bash scripts/build-trial-ota.sh"
 ```
 
-Das Skript baut WebUI, bmcd und den Linux-Kernel mit Switch-QoS neu.
+Das Skript baut WebUI, bmcd, die Device Trees mit Temperatursensor und den Linux-Kernel mit Switch-QoS neu.
 Es verwendet die vorbereitete Umgebung `~/rkweb` in WSL und das lokale
 PR-258-Testimage unter `dist/TP2-PR258/OTA-Test/`.
 Beides liegt außerhalb von Git. Die übrigen Programme kommen aus dem Testimage.
@@ -94,6 +127,8 @@ bash scripts/build.sh
 Die OTA-Datei heißt `dist/tp2-bmc-firmware-ota-*.tpu`. Die `.img` ist für die SD-Karte.
 Nach Änderungen an den drei Anwendungen vor dem nächsten Build einmal
 `make -C buildroot bmc-ui-dirclean bmcd-dirclean tpi-dirclean` ausführen.
+Bei einem bestehenden Kernel-Build nach Änderungen an den Linux-Patches
+vorher `make -C buildroot linux-dirclean` ausführen.
 
 **Für den Benutzertest auf U-Boot 2024.01 die Option `--users-only` verwenden.**
 Der reguläre Build erwartet eine andere Boot-Konfiguration und enthält keine experimentelle Switch-QoS-Erweiterung.

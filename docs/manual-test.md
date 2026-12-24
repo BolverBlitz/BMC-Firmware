@@ -27,6 +27,10 @@ Stop on the first failure. Firmware Upgrade, Flash Node, Reset Network, and Rebo
 1. Storage rows show a used/total bar for each device.
 2. **Backup User Data** downloads a file whose name ends in `.tar.gz` and does not contain `..` or a slash. The toast says the download succeeded.
 3. If a fan slider is present, move it and release. The percent stays at the new value after reload.
+   Check **BMC temperature** beside Fan Control or in its own row if there is no fan.
+   Compare the value with the `cpu-thermal` zone in `/sys/class/thermal` (divide
+   `temp` by 1000 for °C). The reading refreshes every three seconds. A missing
+   sensor should show **Unavailable** and leave the other controls usable.
 4. **Network Interfaces** lists BMC kernel devices that have an address. `node1`–`node4` here are the switch ports on the BMC, not the operating systems on the modules. `br0` is present. `eth0`, `br0`, `ge0`, `ge1`, and `node1`–`node4` show the same factory MAC. That is the DSA conduit address. `bond0`, while it is down, keeps a different local MAC.
 5. On **Info**, in the **BMC** section, the button next to **Reboot** is **Reload Daemon**. Press it. The notice says "The BMC daemon is reloading...". After it returns, **About** still shows daemon `v2.4.0` and the Nodes page still loads.
 

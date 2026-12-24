@@ -16,6 +16,31 @@ use std::path::Path;
 
 use serde::Serialize;
 
+/// Read the T113-S3 CPU zone by type. Linux assigns zone numbers at probe time.
+pub async fn cpu_temperature_millicelsius(thermal: &Path) -> Option<i32> {
+    let mut entries = tokio::fs::read_dir(thermal).await.ok()?;
+    while let Some(entry) = entries.next_entry().await.ok()? {
+        if !entry
+            .file_name()
+            .as_encoded_bytes()
+            .starts_with(b"thermal_zone")
+        {
+            continue;
+        }
+        let zone = entry.path();
+        let Ok(kind) = tokio::fs::read_to_string(zone.join("type")).await else {
+            continue;
+        };
+        if kind.trim() == "cpu-thermal" {
+            let raw = tokio::fs::read_to_string(zone.join("temp")).await.ok()?;
+            // Reject invalid thermal sentinels, but keep genuine zero and subzero readings.
+            let value = raw.trim().parse::<i32>().ok()?;
+            return (-40_000..=150_000).contains(&value).then_some(value);
+        }
+    }
+    None
+}
+
 pub fn get_ipv4_address() -> Option<String> {
     for interface in if_addrs::get_if_addrs().ok()? {
         // NOTE: for compatibility reasons, only IPv4 of br0 is returned. Ideally, both IPv4 and

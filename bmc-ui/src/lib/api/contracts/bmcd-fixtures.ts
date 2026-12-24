@@ -10,10 +10,15 @@ import type {
   AboutTabResponse,
   FlashStatus,
   PowerTabResponse,
+  TemperatureResponse,
   USBTabResponse,
 } from "@/lib/api/get";
 import type { SwitchStatus } from "@/lib/api/hardware";
 import type { BmcUser, CurrentPermissions } from "@/lib/api/users";
+
+export const temperatureFixture = {
+  cpu_millicelsius: 48500,
+} satisfies TemperatureResponse;
 
 /** GET /api/bmc/switch during a trial, before the links have renegotiated. */
 export const switchFixture = {

@@ -15,6 +15,65 @@ test.beforeEach(async ({ request, page }) => {
   await login(page);
 });
 
+test("BMC temperature refreshes independently of the fan slider and clears stale values", async ({
+  page,
+}) => {
+  await page.addInitScript(() => localStorage.setItem("i18nextLng", "de"));
+  await page.route("**/api/bmc?*type=cooling*", (route) =>
+    route.fulfill({
+      json: {
+        response: [
+          { result: [{ device: "system fan", speed: 3, max_speed: 6 }] },
+        ],
+      },
+    })
+  );
+  let reading: number | null = 48500;
+  await page.route("**/api/bmc?*type=temperature*", (route) =>
+    reading === null
+      ? route.fulfill({ status: 503 })
+      : route.fulfill({
+          json: { response: [{ result: { cpu_millicelsius: reading } }] },
+        })
+  );
+  await page.goto("/info");
+  await expect(page.getByText("BMC-Temperatur")).toBeVisible();
+  await expect(page.getByText("48,5 °C")).toBeVisible();
+  const slider = page.getByRole("slider");
+  await slider.focus();
+  reading = 85000;
+  await expect(page.getByText(/85,0 °C.*Hoch/)).toBeVisible({ timeout: 6500 });
+  await expect(slider).toBeFocused();
+  reading = 100000;
+  await expect(page.getByText(/100,0 °C.*Kritisch/)).toBeVisible({
+    timeout: 6500,
+  });
+  reading = null;
+  await expect(page.getByText("Nicht verfügbar", { exact: true })).toBeVisible({
+    timeout: 6500,
+  });
+  await expect(page.getByText(/100,0 °C/)).toHaveCount(0);
+  reading = 0;
+  await expect(page.getByText("0,0 °C", { exact: true })).toBeVisible({
+    timeout: 6500,
+  });
+});
+
+test("a missing BMC sensor is visible without a fan on mobile", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.route("**/api/bmc?*type=temperature*", (route) =>
+    route.fulfill({
+      json: { response: [{ result: { cpu_millicelsius: null } }] },
+    })
+  );
+  await page.goto("/info");
+  await expect(page.getByText("BMC temperature")).toBeVisible();
+  await expect(page.getByText("Unavailable", { exact: true })).toBeVisible();
+  await expect(page.getByRole("slider")).toHaveCount(0);
+});
+
 test("USB page preselects the node the BMC reports (BMC-Firmware #164)", async ({
   page,
 }) => {
@@ -33,6 +92,9 @@ test("About shows firmware and daemon versions separately (BMC-Firmware #240)", 
   await expect(page.getByRole("link", { name: "About" })).toHaveCount(0);
   await expect(main.getByRole("heading", { name: "About" })).toBeVisible();
   await expect(main.getByText("Temporary test boot")).toBeVisible();
+  await expect(
+    main.getByText("TuringPi2 (v2.5.2)", { exact: true })
+  ).toBeVisible();
 
   await expect(
     main.getByText("Firmware version", { exact: true })
@@ -50,13 +112,17 @@ test("System shows production and falls back safely for older firmware", async (
   await page.route(/\/api\/bmc\?opt=get&type=about$/, async (route) => {
     const response = await route.fetch();
     const json = (await response.json()) as {
-      response: { result: { boot_mode?: string } }[];
+      response: { result: { boot_mode?: string; board_revision: string } }[];
     };
     json.response[0].result.boot_mode = mode;
+    json.response[0].result.board_revision = "2.5.1";
     await route.fulfill({ response, json });
   });
   await page.goto("/settings");
   await expect(page.getByText("Production", { exact: true })).toBeVisible();
+  await expect(
+    page.getByText("TuringPi2 (v2.5.1)", { exact: true })
+  ).toBeVisible();
   mode = undefined;
   await page.reload();
   await expect(page.getByText("Unknown", { exact: true })).toBeVisible();

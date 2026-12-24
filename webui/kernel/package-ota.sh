@@ -4,26 +4,30 @@
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 if [[ ${1:-} != --inside ]]; then
-    [[ $# == 5 ]] || { echo "usage: $0 base.tpu patched-linux-tree|--keep-kernel arm-bmcd ui-dist output.tpu"; exit 1; }
-    if [[ $2 == --keep-kernel ]]; then
+    [[ $# == 5 || ( $# == 6 && $6 == --thermal && $2 != --keep-kernel ) ]] ||
+        { echo "usage: $0 base.tpu patched-linux-tree|--keep-kernel arm-bmcd ui-dist output.tpu [--thermal]"; exit 1; }
+    mode=${6:-full}
+    if [[ $2 == --keep-kernel || $mode == --thermal ]]; then
         # Exact rootfs read back from the running board on 2026-12-23.
         expected=d64233fbec1d7d458df5b2e6380562dc86c5e3a92d9b868739417d822ffa39b0
-        linux=--keep-kernel
     else
         expected=7202f37df19866417f099ce50de376439e27a129bf02919069a63410577e7ecd
-        linux=$(realpath "$2")
     fi
     echo "$expected  $1" | sha256sum -c -
     work=$(mktemp -d)
     echo "Staging under $work"
-    if [[ $linux != --keep-kernel ]]; then
+    if [[ $2 == --keep-kernel ]]; then
+        mode=--keep-kernel
+        linux=--keep-kernel
+    else
+        linux=$(realpath "$2")
         lib=$linux/scripts/dtc/libfdt
         gcc -shared -fPIC -O2 -I"$lib" "$lib"/*.c -o "$work/libfdt.so"
     fi
-    exec fakeroot bash "$0" --inside "$work" "$(realpath "$1")" "$linux" "$(realpath "$3")" "$(realpath "$4")" "$(realpath -m "$5")"
+    exec fakeroot bash "$0" --inside "$work" "$(realpath "$1")" "$linux" "$(realpath "$3")" "$(realpath "$4")" "$(realpath -m "$5")" "$mode"
 fi
 shift
-work=$1 base=$2 linux=$3 daemon=$4 web=$5 out=$6
+work=$1 base=$2 linux=$3 daemon=$4 web=$5 out=$6 mode=$7
 cd "$work"
 test ! -e "$out"
 test -s "$web/index.html"
@@ -40,15 +44,19 @@ find tree/srv/bmcd/www -type d -exec chmod 755 {} +
 find tree/srv/bmcd/www -type f -exec chmod 644 {} +
 chown -R 0:0 tree/srv/bmcd/www
 install -m 755 "$daemon" tree/usr/bin/bmcd
-if [[ $linux == --keep-kernel ]]; then
+if [[ $mode != full ]]; then
     fsck.erofs --preserve --extract=reference "$base"
-else
+fi
+if [[ $mode != --keep-kernel ]]; then
+    bash "$here/../../tp2bmc/scripts/stamp-firmware-version.sh" tree
+    python3 "$here/fit.py" "$work/libfdt.so" tree/boot/turing-pi2.itb "$linux/arch/arm/boot" "$mode"
+fi
+if [[ $mode == full ]]; then
     test "$(cat "$linux/include/config/kernel.release")" = 6.18.50
     grep -aq tp2_qos_store "$linux/vmlinux"
     ssh_config="$here/../../tp2bmc/board/tp2bmc/overlay/etc/ssh/sshd_config"
     install -m 644 "$ssh_config" tree/etc/ssh/sshd_config
     install -m 755 "$here/S93tp2qos" tree/etc/init.d/S93tp2qos
-    python3 "$here/fit.py" "$work/libfdt.so" tree/boot/turing-pi2.itb "$linux/arch/arm/boot/zImage"
     mods=tree/lib/modules/6.18.50/kernel
     while read -r mod; do
         test -f "$linux/$mod"
@@ -60,7 +68,7 @@ bytes=$(stat -c %s candidate.erofs)
 echo "EROFS $bytes bytes"
 test "$bytes" -le $((370 * 126976))
 fsck.erofs --preserve --extract=roundtrip candidate.erofs
-python3 - "$linux" <<'PY'
+python3 - "$mode" <<'PY'
 from pathlib import Path
 import stat,os,hashlib,sys
 def manifest(dirname):
@@ -80,16 +88,19 @@ diff=[k for k in a.keys()|b.keys() if a.get(k)!=b.get(k)]
 if diff:
     raise SystemExit(f"EROFS round-trip mismatch: {diff[:12]}")
 print(len(a),"entries verified, including contents, modes, targets and ownership")
-if sys.argv[1] == '--keep-kernel':
+if sys.argv[1] != 'full':
     ref = manifest('reference')
     changes = {k for k in ref.keys() | b.keys() if ref.get(k) != b.get(k)}
     daemon = 'usr/bin/bmcd'
     outside_web = {k for k in changes if not k.startswith('srv/bmcd/www/')}
-    if outside_web != {daemon} or b[daemon][:3] != ref[daemon][:3]:
+    expected = {daemon}
+    if sys.argv[1] == '--thermal':
+        expected.update({'boot/turing-pi2.itb', 'usr/lib/os-release'})
+    if outside_web != expected or any(b[k][:3] != ref[k][:3] for k in expected):
         raise SystemExit(f"Unexpected base changes: {sorted(outside_web)}")
     if 'srv/bmcd/www/index.html' not in changes:
         raise SystemExit("Web UI was not updated")
-    print("Verified against 2026-12-22: only bmcd and Web UI changed.")
+    print("Verified against 2026-12-22: Web UI and", sorted(expected))
     for path in ('boot/boot.scr.uimg', 'boot/turing-pi2.itb', 'etc/ssh/sshd_config', daemon):
         print(b[path][3].hex(), path)
 PY
