@@ -61,8 +61,16 @@ configure_ge() {
 }
 oldmode=$(bond_mode old)
 newmode=$(bond_mode new)
+set_links() {
+    [ -n "${TP2_LINK_WORKER:-}" ] || return 0
+    "$TP2_LINK_WORKER" --switch-links "$1"
+}
 run_profile() {
     mode=$(bond_mode "$1")
+    if [ "${TP2_LINKS_ONLY:-0}" = 1 ]; then
+        if [ "$1" = new ]; then bond_ready "$mode" 30 || return 1; fi
+        return 0
+    fi
     if [ "$oldmode" != "$newmode" ]; then
         configure_ge "$mode" || return 1
     fi
@@ -147,7 +155,10 @@ cleanup() {
     trap - EXIT HUP TERM INT
     set +e
     if [ "$done" != 1 ]; then
-        run_profile old || { touch "$failed"; logger -t tp2-web "Switch rollback failed"; }
+        set_links old || { touch "$failed"; logger -t tp2-web "Link speed rollback failed"; }
+        if [ "$profile_started" = 1 ]; then
+            run_profile old || { touch "$failed"; logger -t tp2-web "Switch rollback failed"; }
+        fi
     fi
     rm -f "$conf.web-new" "$dir/previous-boot"
     cd /
@@ -155,11 +166,14 @@ cleanup() {
     rmdir "$dir"
 }
 done=0
+profile_started=0
 trap cleanup EXIT
 trap 'exit 1' HUP TERM INT
 rm -f "$failed"
 echo keep > keep
 echo undo > undo
+if ! set_links new; then touch "$failed"; exit 1; fi
+profile_started=1
 if ! run_profile new; then touch "$failed"; exit 1; fi
 n=120
 while [ "$n" -gt 0 ]; do

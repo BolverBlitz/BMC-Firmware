@@ -237,10 +237,15 @@ impl BmcApplication {
         ))
     }
 
-    /// Prefer live sysfs; persistency is only a fallback.
+    /// Power status must never substitute the last request for a failed read.
     pub async fn get_node_power(&self, node: NodeId) -> anyhow::Result<bool> {
-        if let Ok(mask) = self.power_controller.read_power_mask().await {
-            return Ok(mask & node.to_bitfield() != 0);
+        self.power_controller.read_node_power(node).await
+    }
+
+    /// Flash cleanup can still restore the last requested state if readback fails.
+    pub(super) async fn power_before_flash(&self, node: NodeId) -> anyhow::Result<bool> {
+        if let Ok(on) = self.get_node_power(node).await {
+            return Ok(on);
         }
         let state = self.app_db.try_get::<u8>(ACTIVATED_NODES_KEY).await?;
         Ok(state & node.to_bitfield() != 0)

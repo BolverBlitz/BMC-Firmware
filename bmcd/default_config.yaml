@@ -26,7 +26,8 @@ authentication:
   # token. Value is in seconds.
   token_expires: 10800
   # Skip authentication for peers on the loopback interface. Local `tpi` on the
-  # BMC relies on this. Set to false to require credentials for localhost too.
+  # BMC uses this before any users are created via the web interface. Adding
+  # an account permanently requires credentials for localhost on that overlay.
   allow_loopback_bypass: true
 tls:
   certificate: /etc/ssl/certs/bmcd_cert.pem

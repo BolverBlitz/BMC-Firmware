@@ -149,15 +149,11 @@ impl PowerController {
         read_sysfs_power_mask().await
     }
 
-    /// Report a node as enabled only when both the supply and EN are high.
-    pub async fn read_power_mask(&self) -> anyhow::Result<u8> {
-        let mut mask = self.read_supply_mask().await?;
-        for (i, line) in self.enable.iter().enumerate() {
-            if line.get_values(0u8)? & 1 == 0 {
-                mask &= !(1 << i);
-            }
-        }
-        Ok(mask)
+    /// Read the slot independently so a missing signal only affects that node.
+    pub async fn read_node_power(&self, node: NodeId) -> anyhow::Result<bool> {
+        let index = node as usize;
+        let supply = read_supply(index + 1).await?;
+        Ok(supply && self.enable[index].get_values(0u8)? & 1 != 0)
     }
 }
 
@@ -174,16 +170,17 @@ fn initial_levels(
     Ok(levels)
 }
 
+async fn read_supply(node_id: usize) -> anyhow::Result<bool> {
+    let path = format!("/sys/bus/platform/devices/node{node_id}-power/state");
+    let value = tokio::fs::read_to_string(&path).await.with_context(|| path)?;
+    parse_node_power_state(&value)
+        .with_context(|| format!("unknown supply state for node {node_id}"))
+}
+
 pub async fn read_sysfs_power_mask() -> anyhow::Result<u8> {
     let mut mask = 0u8;
     for node_id in 1..=4 {
-        let sys_path = format!("/sys/bus/platform/devices/node{}-power/state", node_id);
-        let value = tokio::fs::read_to_string(&sys_path)
-            .await
-            .with_context(|| sys_path.clone())?;
-        if parse_node_power_state(&value)
-            .with_context(|| format!("unknown supply state for node {node_id}"))?
-        {
+        if read_supply(node_id).await? {
             mask |= 1 << (node_id - 1);
         }
     }

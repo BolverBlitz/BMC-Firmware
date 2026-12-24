@@ -53,8 +53,8 @@ impl PowerController {
         Ok(0)
     }
 
-    pub async fn read_power_mask(&self) -> anyhow::Result<u8> {
-        Ok(0)
+    pub async fn read_node_power(&self, _node: NodeId) -> anyhow::Result<bool> {
+        Ok(false)
     }
 }
 

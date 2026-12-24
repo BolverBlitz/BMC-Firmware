@@ -39,14 +39,6 @@ export default function InfoSkeleton() {
           <div className="h-9 w-36 animate-pulse rounded-full bg-neutral-200 dark:bg-neutral-700"></div>
         </div>
       </div>
-
-      <div>
-        <div className="mb-6 h-7 w-20 animate-pulse bg-neutral-200 dark:bg-neutral-700"></div>
-        <div className="flex flex-row gap-4">
-          <div className="h-9 w-24 animate-pulse rounded-full bg-neutral-200 dark:bg-neutral-700"></div>
-          <div className="h-9 w-36 animate-pulse rounded-full bg-neutral-200 dark:bg-neutral-700"></div>
-        </div>
-      </div>
     </TabView>
   );
 }

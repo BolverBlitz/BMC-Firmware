@@ -7,6 +7,9 @@ const RETURN_PATHS = [
   "/about",
   "/flash-node",
   "/firmware-upgrade",
+  "/settings",
+  "/settings/users",
+  "/settings/firmware",
 ] as const;
 
 export type ReturnPath = (typeof RETURN_PATHS)[number];
@@ -15,7 +18,7 @@ const RETURN_PATH_SET = new Set<string>(RETURN_PATHS);
 
 export function safeReturnPath(value: unknown): ReturnPath {
   if (typeof value !== "string" || value.length === 0) return "/info";
-  const pathname = value.split(/[?#]/)[0] ?? "";
+  const pathname = (value.split(/[?#]/)[0] ?? "").replace(/\/$/, "");
   if (!RETURN_PATH_SET.has(pathname)) return "/info";
   return pathname as ReturnPath;
 }

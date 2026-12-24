@@ -28,6 +28,89 @@ cross build --target armv7-unknown-linux-gnueabi --release --features vendored
 scp target/armv7-unknown-linux-gnueabi/release/bmcd root@turingpi.local:/usr/bin/
 ```
 
+## BMC users
+
+For a trial image with the original SSH configuration, build with
+`--features password-only`. The user list then returns `ssh_keys: null`.
+The UI hides key management, and the API rejects managed keys and SSH-only
+accounts. Passwords still apply to both web and SSH logins. Existing
+`~/.ssh/authorized_keys` files continue to work under the stock SSH configuration.
+
+Sign in to the web UI as `turing` or `root` and open **Settings → Users**.
+A password enables web and SSH sign-in. An SSH-only account needs at least one
+OpenSSH public key. SSH public keys are also supported on password accounts.
+New Linux accounts have their own home directory and group. The built-in
+`turing` account can update its password and public keys.
+
+Only `root` and `turing` grant or revoke permissions at creation or through
+`PUT /api/bmc/users/{username}/permissions`. The user list and create/update
+requests use a separate `manage_users` boolean and a `permissions` object with
+four booleans. Omitting the object on update preserves the existing rights.
+`GET /api/bmc/permissions` returns the authenticated account's four flags and
+`admin` at the top level.
+
+- `node_firmware` allows module flashing and USB routing, boot and mass storage.
+  Flashing can power-cycle the target. BMC upgrades and backups require an
+  administrator. Non-admins can upload or cancel only their own module transfer.
+- `node_power` allows power changes, resets and BMC reboot, which can interrupt
+  node power.
+- `node_terminal` allows serial WebSockets, UART reads and writes, serial status
+  and baud changes. Revocation disconnects existing console sessions.
+- `network` allows network reset and changes to link speeds, VLANs, bonding and QoS. Switch
+  status, counters, MAC addresses and QoS settings remain readable.
+
+On first use, bmcd snapshots existing accounts with all four rights into
+`/etc/bmcd/user-permissions.json`. New accounts default to none. The daemon
+publishes changes to active sessions after persisting the file. The older
+`/etc/bmcd/user-managers.json` still controls **Manage users** independently.
+Managers may create ordinary accounts without grants and edit or delete only
+ordinary accounts whose rights are a subset of their own. They cannot change
+other managers, themselves or the built-in account. None of these permissions
+changes SSH shell privileges, Linux groups or sudo access.
+
+The first account created through the UI also enables authentication
+for local `tpi` requests on the persistent overlay. Account deletion removes the
+home directory and prevents new logins. A password change or user deletion revokes
+that account’s web sessions.
+
+OpenSSH reads the managed public keys from
+`/etc/ssh/bmc-authorized-keys/%u` alongside `~/.ssh/authorized_keys`. Custom
+`sshd_config` files must include both paths in `AuthorizedKeysFile` to use managed
+keys alongside existing keys.
+
+## Node power
+
+`GET /api/bmc?opt=get&type=power` returns a one-element result array with
+`node1` through `node4`. Each slot reports `"1"` when its supply and enable
+line are both active, `"0"` when disabled, or `"Unknown"` when the required
+signal cannot be read. Each slot is read independently. The stored
+`power_on_time` is historical information. A powered slot can contain a
+module whose operating system has shut down.
+
+## Switch link speeds
+
+`GET /api/bmc/switch` reports `linkSpeeds: true` when the daemon supports
+speed selection. The optional profile field `speeds` contains six entries in
+the order node1, node2, node3, node4, ge0, ge1. Each entry is `null` for
+automatic negotiation or a number in Mbit/s (10, 100, 1000). All-auto profiles
+omit the field. The live value in `links[].speed` can differ while negotiating
+and is null when the link is down.
+
+Use the existing switch trial and decision endpoints even with VLAN filtering
+off. The daemon restricts advertised copper modes while keeping autonegotiation
+enabled. LACP requires matching speeds on both uplinks. Unconfirmed trials
+roll back after 120 seconds. On startup bmcd reapplies confirmed speeds from
+the managed profile in `/etc/tp2/network.conf`.
+
+## Boot mode
+
+`GET /api/bmc?opt=get&type=about` includes `boot_mode` with values `trial`,
+`production`, `safe` or `unknown`. The active EROFS volume behind `/mnt/rom`
+determines whether the boot is temporary or permanent, even after promotion
+without a reboot. Explicit safe mode overrides the volume. If sysfs is unavailable,
+the daemon falls back to the initial boot arguments. A version string or an
+inactive volume named `rootfs_new` is insufficient to identify a trial boot.
+
 ## Testing
 
 `cargo test` covers the daemon logic that does not touch the board: the about payload, USB node names, power keys, and firmware-status JSON. It needs Linux, because `gpiod` does not build on macOS. GitHub runs that suite from `.github/workflows/cargo_ci.yml` on every push.

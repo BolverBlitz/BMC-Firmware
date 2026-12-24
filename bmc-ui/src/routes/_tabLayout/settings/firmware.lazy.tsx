@@ -8,13 +8,15 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Progress } from "@/components/ui/progress";
 import { useFlash } from "@/hooks/use-flash";
+import { usePermissions } from "@/lib/api/users";
 
-export const Route = createLazyFileRoute("/_tabLayout/firmware-upgrade")({
+export const Route = createLazyFileRoute("/_tabLayout/settings/firmware")({
   component: FirmwareUpgrade,
 });
 
 function FirmwareUpgrade() {
   const { t } = useTranslation();
+  const { admin } = usePermissions();
   const formRef = useRef<HTMLFormElement>(null);
   const [statusMessage, setStatusMessage] = useState("");
   const [confirmFlashModal, setConfirmFlashModal] = useState(false);
@@ -33,7 +35,7 @@ function FirmwareUpgrade() {
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    setConfirmFlashModal(true);
+    if (admin) setConfirmFlashModal(true);
   };
 
   const handleUpload = () => {
@@ -73,7 +75,7 @@ function FirmwareUpgrade() {
         <div>
           <Button
             type="submit"
-            disabled={firmwareUpdateMutation.isPending || isFlashing}
+            disabled={!admin || firmwareUpdateMutation.isPending || isFlashing}
             isLoading={
               firmwareUpdateMutation.isPending ||
               (isFlashing && flashType === "firmware")
@@ -98,7 +100,7 @@ function FirmwareUpgrade() {
         )}
       </form>
       <ConfirmationModal
-        isOpen={confirmFlashModal}
+        isOpen={admin && confirmFlashModal}
         onClose={() => setConfirmFlashModal(false)}
         onConfirm={handleUpload}
         title={t("firmwareUpgrade.flashModalTitle")}

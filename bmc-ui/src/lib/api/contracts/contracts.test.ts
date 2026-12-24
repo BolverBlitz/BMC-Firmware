@@ -5,17 +5,45 @@ import { parseNodeNumber } from "@/lib/node-id";
 
 import {
   aboutFixture,
+  currentPermissionsFixture,
   firmwareDoneFixture,
   firmwareErrorFixture,
+  passwordOnlyUsersFixture,
   powerFixture,
+  switchFixture,
   usbFixture,
+  usersFixture,
   wrapResult,
 } from "./bmcd-fixtures";
 
 describe("bmcd response contracts", () => {
+  it("keeps configured speeds separate from the negotiated link rates", () => {
+    const { current, candidate, links } = switchFixture;
+    expect(current).not.toHaveProperty("speeds");
+    expect(candidate.speeds).toHaveLength(links.length);
+    expect(candidate.speeds[0]).toBe(10);
+    expect(links[0].speed).toBe(1000);
+    expect(candidate.speeds[3]).toBeNull();
+  });
+
   it("wraps results as { response: [{ result }] }", () => {
     const body = wrapResult(aboutFixture);
     expect(body.response[0].result).toEqual(aboutFixture);
+  });
+
+  it("uses the same four rights for the session and both account formats", () => {
+    const { admin, ...rights } = currentPermissionsFixture;
+    expect(admin).toBe(true);
+    expect(Object.keys(rights).sort()).toEqual([
+      "network",
+      "node_firmware",
+      "node_power",
+      "node_terminal",
+    ]);
+    for (const [builtin] of [usersFixture, passwordOnlyUsersFixture]) {
+      expect(builtin.permissions).toEqual(rights);
+      expect(builtin.manage_users).toBe(true);
+    }
   });
 
   describe("about (type=about)", () => {
@@ -26,6 +54,7 @@ describe("bmcd response contracts", () => {
           "board_model",
           "board_revision",
           "bmcd_version",
+          "boot_mode",
           "buildroot",
           "buildtime",
           "hostname",
@@ -53,7 +82,9 @@ describe("bmcd response contracts", () => {
   });
 
   describe("power (type=power)", () => {
-    it("has node1..node4 with '0' or '1' values", () => {
+    it("keeps an unreadable slot distinct from a powered-off slot", () => {
+      const body = wrapResult([powerFixture]);
+      expect(body.response[0].result[0].node3).toBe("Unknown");
       expect(Object.keys(powerFixture).sort()).toEqual([
         "node1",
         "node2",
@@ -61,7 +92,7 @@ describe("bmcd response contracts", () => {
         "node4",
       ]);
       for (const value of Object.values(powerFixture)) {
-        expect(["0", "1"]).toContain(value);
+        expect(["0", "1", "Unknown"]).toContain(value);
       }
     });
   });

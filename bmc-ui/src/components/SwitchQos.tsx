@@ -24,15 +24,14 @@ const field =
   "h-9 w-full rounded-md border border-neutral-300 bg-white px-2 text-sm dark:border-neutral-700 dark:bg-neutral-900";
 const valid = (v: string) => {
   const n = Number(v);
-  return (
-    v === "" ||
-    (Number.isFinite(n) &&
-      n >= 0 &&
-      n <= 1000 &&
-      Math.abs(Math.round(n * 125) - n * 125) < 1e-8)
-  );
+  return Number.isFinite(n) && n >= 0 && n <= 1000;
 };
-export function SwitchQos() {
+// The API uses integer kbit/s. Reserve zero for an empty or unlimited rate.
+function toKbit(value: string) {
+  const rate = Number(value);
+  return rate > 0 ? Math.max(1, Math.round(rate * 1000)) : 0;
+}
+export function SwitchQos({ canEdit }: { canEdit: boolean }) {
   const { t } = useTranslation();
   const query = useQos(true);
   const api = useAxiosWithAuth();
@@ -40,7 +39,10 @@ export function SwitchQos() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
   const data = query.data;
-  const rows = (data?.pending ? null : draft) ?? data?.ports.map(display) ?? [];
+  const rows =
+    (!canEdit || data?.pending ? null : draft) ??
+    data?.ports.map(display) ??
+    [];
   const invalid = rows.some((r) => !valid(r.ingress) || !valid(r.egress));
   function edit(
     i: number,
@@ -54,6 +56,7 @@ export function SwitchQos() {
     );
   }
   async function send(action: "test" | "confirm" | "revert") {
+    if (!canEdit) return;
     setBusy(true);
     setError(false);
     try {
@@ -64,8 +67,8 @@ export function SwitchQos() {
               action,
               ports: rows.map((r) => ({
                 ...r,
-                ingress: Math.round(Number(r.ingress) * 1000),
-                egress: Math.round(Number(r.egress) * 1000),
+                ingress: toKbit(r.ingress),
+                egress: toKbit(r.egress),
               })),
             }
           : { action, id: data?.id }
@@ -99,10 +102,16 @@ export function SwitchQos() {
         <div className="rounded-lg border border-amber-300 p-3 text-sm">
           {t("metrics.qosPending", { seconds: data.seconds })}
           <div className="mt-2 flex gap-2">
-            <Button disabled={busy} onClick={() => void send("revert")}>
+            <Button
+              disabled={!canEdit || busy}
+              onClick={() => void send("revert")}
+            >
               {t("hardware.revert")}
             </Button>
-            <Button disabled={busy} onClick={() => void send("confirm")}>
+            <Button
+              disabled={!canEdit || busy}
+              onClick={() => void send("confirm")}
+            >
               {t("hardware.save")}
             </Button>
           </div>
@@ -139,14 +148,14 @@ export function SwitchQos() {
                   field,
                   !valid(r.ingress) && "border-red-500 ring-1 ring-red-500"
                 )}
-                disabled={!data.supported || busy || data.pending}
+                disabled={!canEdit || !data.supported || busy || data.pending}
                 min="0"
                 max="1000"
-                step="0.008"
+                step="any"
                 type="number"
                 value={r.ingress}
                 onChange={(e) => edit(i, "ingress", e.target.value)}
-                placeholder="0"
+                placeholder={t("metrics.unlimited")}
               />
             </label>
             <label className="flex min-w-0 flex-col gap-1">
@@ -160,14 +169,14 @@ export function SwitchQos() {
                   field,
                   !valid(r.egress) && "border-red-500 ring-1 ring-red-500"
                 )}
-                disabled={!data.supported || busy || data.pending}
+                disabled={!canEdit || !data.supported || busy || data.pending}
                 min="0"
                 max="1000"
-                step="0.008"
+                step="any"
                 type="number"
                 value={r.egress}
                 onChange={(e) => edit(i, "egress", e.target.value)}
-                placeholder="0"
+                placeholder={t("metrics.unlimited")}
               />
             </label>
             <label className="flex min-w-0 flex-col gap-1">
@@ -177,7 +186,7 @@ export function SwitchQos() {
               <select
                 aria-label={name(r.name) + " " + t("metrics.priority")}
                 className={field}
-                disabled={!data.supported || busy || data.pending}
+                disabled={!canEdit || !data.supported || busy || data.pending}
                 value={r.priority}
                 onChange={(e) => edit(i, "priority", e.target.value)}
               >
@@ -198,7 +207,7 @@ export function SwitchQos() {
       )}
       {data.supported && !data.pending && (
         <Button
-          disabled={busy || !draft || invalid}
+          disabled={!canEdit || busy || !draft || invalid}
           onClick={() => void send("test")}
         >
           {t("hardware.test")}

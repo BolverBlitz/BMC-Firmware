@@ -3,7 +3,6 @@ import { filesize } from "filesize";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import RebootModal from "@/components/RebootModal";
 import InfoSkeleton from "@/components/skeletons/info";
 import TableItem from "@/components/TableItem";
 import TabView from "@/components/TabView";
@@ -16,9 +15,8 @@ import { useCoolingDevicesQuery, useInfoTabData } from "@/lib/api/get";
 import {
   useCoolingDeviceMutation,
   useNetworkResetMutation,
-  useRebootBMCMutation,
-  useReloadBMCMutation,
 } from "@/lib/api/set";
+import { usePermissions } from "@/lib/api/users";
 
 /**
  * Calculates the progress data based on the total bytes and free bytes.
@@ -47,7 +45,7 @@ export const Route = createLazyFileRoute("/_tabLayout/info")({
 function Info() {
   const { t } = useTranslation();
   const { toast } = useToast();
-  const [rebootModalOpened, setRebootModalOpened] = useState(false);
+  const permissions = usePermissions();
   const { data } = useInfoTabData();
   const { data: coolingDevices } = useCoolingDevicesQuery();
   const [coolingDeviceSpeeds, setCoolingDeviceSpeeds] = useState(
@@ -62,10 +60,6 @@ function Info() {
   const { mutate: mutateResetNetwork, isPending: resetNetworkPending } =
     useNetworkResetMutation();
   const { mutate: mutateCoolingDevices } = useCoolingDeviceMutation();
-  const { mutate: mutateRebootBMC, isPending: rebootPending } =
-    useRebootBMCMutation();
-  const { mutate: mutateReloadBMC, isPending: reloadPending } =
-    useReloadBMCMutation();
   const { mutate: mutateBackup, isPending: backupPending } =
     useBackupMutation();
 
@@ -119,43 +113,6 @@ function Info() {
     });
   };
 
-  const handleRebootBMC = () => {
-    setRebootModalOpened(false);
-    mutateRebootBMC(undefined, {
-      onSuccess: () => {
-        toast({
-          title: t("info.rebootButton"),
-          description: t("info.rebootSuccess"),
-        });
-      },
-      onError: (e) => {
-        toast({
-          title: t("info.rebootFailed"),
-          description: e.message,
-          variant: "destructive",
-        });
-      },
-    });
-  };
-
-  const handleReloadBMC = () => {
-    mutateReloadBMC(undefined, {
-      onSuccess: () => {
-        toast({
-          title: t("info.reloadDaemonButton"),
-          description: t("info.reloadDaemonSuccess"),
-        });
-      },
-      onError: (e) => {
-        toast({
-          title: t("info.reloadDaemonFailed"),
-          description: e.message,
-          variant: "destructive",
-        });
-      },
-    });
-  };
-
   return (
     <TabView>
       <div>
@@ -189,7 +146,7 @@ function Info() {
             type="button"
             onClick={() => handleBackupSubmit()}
             isLoading={backupPending}
-            disabled={backupPending}
+            disabled={!permissions.admin || backupPending}
           >
             {t("info.backupButton")}
           </Button>
@@ -262,44 +219,12 @@ function Info() {
             type="button"
             onClick={() => handleResetNetwork()}
             isLoading={resetNetworkPending}
-            disabled={resetNetworkPending}
+            disabled={!permissions.network || resetNetworkPending}
           >
             {t("info.resetNetworkButton")}
           </Button>
         </div>
       </div>
-
-      <div>
-        <div className="mb-6 text-lg font-bold">{t("info.bmc")}</div>
-        <div className="flex gap-4">
-          <Button
-            type="button"
-            variant="destructive"
-            onClick={() => setRebootModalOpened(true)}
-            isLoading={rebootPending}
-            disabled={rebootPending}
-          >
-            {t("info.rebootButton")}
-          </Button>
-          <Button
-            type="button"
-            variant="bw"
-            onClick={() => handleReloadBMC()}
-            isLoading={reloadPending}
-            disabled={reloadPending}
-          >
-            {t("info.reloadDaemonButton")}
-          </Button>
-        </div>
-      </div>
-
-      <RebootModal
-        isOpen={rebootModalOpened}
-        onClose={() => setRebootModalOpened(false)}
-        onReboot={handleRebootBMC}
-        title={t("info.rebootModalTitle")}
-        message={t("info.rebootModalDescription")}
-      />
     </TabView>
   );
 }

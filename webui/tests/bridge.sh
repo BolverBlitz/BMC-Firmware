@@ -78,6 +78,44 @@ grep -qx 'vlan_filtering=0' network.conf
 if bridge vlan show dev br0 | grep -Eq '^ +(20|30)$'; then exit 1; fi
 echo "all switch transitions passed"
 
+# Dummy ports have no copper PHY. Exercise the real trial worker with a helper
+# that records which profile it was asked to apply, including on failure.
+cat > mock-links <<'EOF'
+#!/bin/sh
+set -eu
+test "$1" = --switch-links
+echo "$2" >> /run/tp2-test/link-calls
+test "$2" != new || test ! -f /run/tp2-test/reject-links
+EOF
+chmod +x mock-links
+for action in timeout undo reject keep; do
+    mkdir "$dir"
+    cp network.conf "$dir/old"
+    { echo '# link speed change'; cat network.conf; } > "$dir/new"
+    : > link-calls
+    case "$action" in
+        keep|undo) echo "$action" > "$dir/decision" ;;
+        reject) touch reject-links ;;
+    esac
+    result=0
+    (cd "$dir" && TP2_LINKS_ONLY=1 TP2_LINK_WORKER=/run/tp2-test/mock-links sh /run/tp2-test/driver) || result=$?
+    test ! -d "$dir"
+    if [ "$action" = reject ]; then
+        test "$result" != 0 && test -f /run/tp2-web-switch.failed || exit 1
+        rm reject-links
+    else
+        test "$result" = 0 && test ! -f /run/tp2-web-switch.failed || exit 1
+    fi
+    if [ "$action" = keep ]; then
+        test "$(cat link-calls)" = new
+        grep -qx '# link speed change' network.conf
+    else
+        test "$(cat link-calls)" = $'new\nold'
+        if grep -qx '# link speed change' network.conf; then exit 1; fi
+    fi
+    echo "OK link speed $action"
+done
+
 # Replace dummy uplinks with two real virtual Ethernet pairs.
 for i in 0 1; do
     ip link del ge$i

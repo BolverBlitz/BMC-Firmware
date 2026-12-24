@@ -4,6 +4,7 @@ interface Profile {
   enabled: boolean;
   ports: { native: number; tags: number[] }[];
   bond?: "802.3ad" | "active-backup";
+  speeds?: (10 | 100 | 1000 | null)[];
 }
 
 test.use({ viewport: { width: 1366, height: 930 }, locale: "de-DE" });
@@ -53,6 +54,7 @@ test("switch edits, validation, pending test, confirm and reset", async ({
       editable: true,
       failed: false,
       bonding: true,
+      linkSpeeds: true,
       candidate: staged,
       busy: !!staged,
       id: staged ? id : "",
@@ -61,12 +63,40 @@ test("switch edits, validation, pending test, confirm and reset", async ({
     await route.fulfill({ json: reply });
   });
   await page.goto("/switch");
-  await page.getByRole("button", { name: "VLANs / GE", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Ports / VLANs", exact: true })
+    .click();
   await expect(
     page.getByRole("heading", { name: /Switch-Ports|Switch/ })
   ).toBeVisible();
   await expect(page.getByText("v2.3.0", { exact: true })).toBeVisible();
   const uplink = page.getByLabel("GE-Uplink-Modus");
+  const speed = page.getByLabel("Node 1 Link-Speed");
+  const offline = page.getByLabel("GE1 Link-Speed");
+  const testChanges = page.getByRole("button", { name: "Änderungen testen" });
+  await expect(page.getByRole("combobox", { name: /Link-Speed/ })).toHaveCount(
+    6
+  );
+  await expect(speed).toHaveValue("auto");
+  await expect(page.getByLabel("Node 1 Modus")).toBeDisabled();
+  await speed.selectOption("100");
+  await page.getByLabel("Node 3 Link-Speed").selectOption("1000");
+  await offline.selectOption("10");
+  await uplink.selectOption("802.3ad");
+  await expect(page.getByRole("alert")).toContainText("Link-Geschwindigkeit");
+  await expect(testChanges).toBeDisabled();
+  await uplink.selectOption("independent");
+  await testChanges.click();
+  await expect(page.getByText(/Test läuft/)).toBeVisible();
+  await expect(speed).toBeDisabled();
+  expect(staged).toEqual({
+    ...current,
+    speeds: [100, null, 1000, null, null, 10],
+  });
+  await page.getByRole("button", { name: "Zurücksetzen" }).click();
+  await expect(speed).toHaveValue("auto");
+  await expect(offline).toHaveValue("auto");
+  await expect(testChanges).toBeDisabled();
   for (const mode of ["active-backup", "802.3ad", "independent"]) {
     await uplink.selectOption(mode);
     await page.getByRole("button", { name: "Änderungen testen" }).click();
@@ -92,6 +122,7 @@ test("switch edits, validation, pending test, confirm and reset", async ({
     page.getByRole("button", { name: "Änderungen testen" })
   ).toBeDisabled();
   await bond.selectOption("independent");
+  await speed.selectOption("100");
   await page.getByLabel("Node 2 Natives VLAN").fill("20");
   await page.getByLabel("GE0 Modus").selectOption("trunk");
   const tags = page.getByLabel("GE0 Getaggte VLANs");
@@ -108,17 +139,94 @@ test("switch edits, validation, pending test, confirm and reset", async ({
   await expect(page.getByText(/Test läuft/)).toBeVisible();
   await page.getByRole("button", { name: "Einstellungen behalten" }).click();
   await expect(page.getByLabel("Node 2 Natives VLAN")).toHaveValue("20");
+  await expect(speed).toHaveValue("100");
   await expect(button).toBeDisabled();
   await page.getByRole("switch").click();
   await button.click();
+  await expect(speed).toHaveValue("100");
   await page.getByRole("button", { name: "Zurücksetzen" }).click();
   await expect(page.getByRole("switch")).toBeChecked();
+  await speed.selectOption("auto");
+  await button.click();
+  await expect(page.getByText(/Test läuft/)).toBeVisible();
+  expect(staged).not.toHaveProperty("speeds");
+  await page.getByRole("button", { name: "Einstellungen behalten" }).click();
+  await expect(speed).toHaveValue("auto");
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(page.getByLabel("GE1 Modus")).toBeVisible();
   expect(
     await page.evaluate(() => document.body.scrollWidth)
   ).toBeLessThanOrEqual(390);
 });
+for (const outcome of ["reconnect", "offline", "rejected"] as const) {
+  test(`switch speed change handles ${outcome} without repeating the write`, async ({
+    page,
+  }) => {
+    const current: Profile = {
+      enabled: false,
+      ports: Array.from({ length: 6 }, () => ({ native: 1, tags: [] })),
+      speeds: [null, null, null, null, 1000, null],
+    };
+    let writes = 0;
+    let reads = 0;
+    let candidate: Profile | null = null;
+    await page.route("**/api/bmc/switch/trial", async (route) => {
+      writes++;
+      if (outcome === "rejected") return route.fulfill({ status: 409 });
+      candidate = (route.request().postDataJSON() as { next: Profile }).next;
+      if (outcome === "reconnect") return route.abort("connectionreset");
+      await route.fulfill({ status: 202, json: {} });
+    });
+    await page.route("**/api/bmc/switch", async (route) => {
+      if (candidate) {
+        reads++;
+        if (reads <= 3 || outcome === "offline")
+          return route.abort("connectionreset");
+      }
+      await route.fulfill({
+        json: {
+          current,
+          candidate,
+          linkSpeeds: true,
+          editable: true,
+          failed: false,
+          busy: !!candidate,
+          seconds: candidate ? 117 : 0,
+          id: candidate ? "a".repeat(32) : "",
+          links: ["node1", "node2", "node3", "node4", "ge0", "ge1"].map(
+            (name) => ({
+              name,
+              link: true,
+              speed: name === "ge0" && candidate ? 100 : 1000,
+            })
+          ),
+        },
+      });
+    });
+    await page.goto("/switch");
+    await page.getByRole("button", { name: "Ports / VLANs" }).click();
+    await page.getByLabel("GE0 Link-Speed").selectOption("100");
+    await page.getByRole("button", { name: "Änderungen testen" }).click();
+    const warning = page.getByText(
+      /Switch-Einstellungen konnten nicht geprüft werden/
+    );
+    if (outcome === "rejected") {
+      await expect(warning).toBeVisible({ timeout: 2000 });
+    } else {
+      await expect.poll(() => reads).toBeGreaterThanOrEqual(2);
+      await expect(warning).toHaveCount(0);
+      if (outcome === "reconnect") {
+        await expect(page.getByText(/Test läuft/)).toBeVisible();
+        await expect(page.getByLabel("GE0 Link-Speed")).toHaveValue("100");
+        await expect(warning).toHaveCount(0);
+      } else {
+        await expect(warning).toBeVisible({ timeout: 12000 });
+      }
+    }
+    expect(writes).toBe(1);
+  });
+}
+
 test("idle console requests a prompt only on explicit Enter", async ({
   page,
 }) => {

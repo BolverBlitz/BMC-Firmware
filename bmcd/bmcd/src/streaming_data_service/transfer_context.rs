@@ -12,9 +12,9 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-use bytes::Bytes;
+use super::data_transfer::UploadSender;
 use serde::{Serialize, Serializer};
-use tokio::sync::{mpsc, watch};
+use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
 /// Context object for node flashing. This object acts as a "cancel-guard" for
@@ -24,10 +24,12 @@ use tokio_util::sync::CancellationToken;
 #[derive(Serialize)]
 pub struct TransferContext {
     pub id: u32,
+    #[serde(skip)]
+    pub owner: Option<String>,
     pub process_name: String,
     pub size: u64,
     #[serde(skip)]
-    pub data_sender: Option<mpsc::Sender<Bytes>>,
+    pub data_sender: Option<UploadSender>,
     #[serde(serialize_with = "serialize_cancellation_token")]
     cancelled: CancellationToken,
     #[serde(serialize_with = "serialize_written_bytes")]
@@ -37,14 +39,16 @@ pub struct TransferContext {
 impl TransferContext {
     pub fn new(
         id: u32,
+        owner: Option<String>,
         process_name: String,
         size: u64,
         written_receiver: watch::Receiver<u64>,
-        data_sender: Option<mpsc::Sender<Bytes>>,
+        data_sender: Option<UploadSender>,
         cancel_token: CancellationToken,
     ) -> Self {
         TransferContext {
             id,
+            owner,
             size,
             process_name,
             cancelled: cancel_token,

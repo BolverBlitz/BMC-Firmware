@@ -20,13 +20,41 @@ use actix_web::{
     body::{EitherBody, MessageBody},
     dev::{Service, ServiceRequest, ServiceResponse},
     http::header::{self},
-    Error, HttpRequest, HttpResponse,
+    Error, HttpMessage, HttpRequest, HttpResponse,
 };
 use futures::future::LocalBoxFuture;
 use futures::StreamExt;
 use serde::Serialize;
 use std::{rc::Rc, sync::Arc};
 use tokio::sync::Mutex;
+
+pub enum ApiPrincipal {
+    User(String),
+    LegacyLoopback,
+}
+
+pub const BUILTIN_USER: &str = "turing";
+
+pub fn require_admin(request: &HttpRequest, allow_legacy_loopback: bool) -> actix_web::Result<()> {
+    use actix_web::error::{ErrorForbidden, ErrorUnauthorized};
+
+    match request.extensions().get::<ApiPrincipal>() {
+        Some(ApiPrincipal::User(username))
+            if matches!(username.as_str(), "root" | BUILTIN_USER) =>
+        {
+            Ok(())
+        }
+        Some(ApiPrincipal::LegacyLoopback) if allow_legacy_loopback => Ok(()),
+        Some(ApiPrincipal::User(_)) => Err(ErrorForbidden(
+            "Administrator access requires root or turing",
+        )),
+        _ => Err(ErrorUnauthorized("Sign in as root or turing")),
+    }
+}
+
+// Keep the legacy local CLI usable until a system account is provisioned.
+// The marker survives account deletion, since SSH processes can outlive it.
+pub const REQUIRE_LOCAL_AUTH: &str = "/etc/bmcd/require-local-auth";
 
 /// This authentication service is designed to prepare for implementing "Redfish
 /// Session Login Authentication" as good as possible. Redfish is not yet
@@ -90,24 +118,10 @@ where
             }
         }
 
-        // drop authentication for requests on loopback interface
-        if self.allow_loopback_bypass
-            && request
-                .head()
-                .peer_addr
-                .is_some_and(|addr| addr.ip().to_canonical().is_loopback())
-        {
-            return Box::pin(async move {
-                service
-                    .call(request)
-                    .await
-                    .map(ServiceResponse::map_into_left_body)
-            });
-        }
-
         let context = self.context.clone();
         let auth_path = self.authentication_path;
         let realm = self.realm;
+        let allow_loopback_bypass = self.allow_loopback_bypass;
 
         Box::pin(async move {
             let peer = peer_key(&request);
@@ -116,6 +130,26 @@ where
             if request.request().uri().path() == auth_path {
                 let mut context = context.lock().await;
                 return authentication_request(&mut request, &peer, &mut context).await;
+            }
+
+            if allow_loopback_bypass
+                && request
+                    .head()
+                    .peer_addr
+                    .is_some_and(|addr| addr.ip().to_canonical().is_loopback())
+                && !request.headers().contains_key(header::AUTHORIZATION)
+                && matches!(
+                    tokio::fs::symlink_metadata(REQUIRE_LOCAL_AUTH).await,
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound
+                )
+            {
+                request
+                    .extensions_mut()
+                    .insert(ApiPrincipal::LegacyLoopback);
+                return service
+                    .call(request)
+                    .await
+                    .map(ServiceResponse::map_into_left_body);
             }
 
             let auth = match parse_authorization_header(&request) {
@@ -130,13 +164,17 @@ where
                 context.authorize_request(&peer, auth).await
             };
 
-            if let Err(e) = authorized {
-                unauthorized_response(request.request(), e, realm)
-            } else {
-                service
-                    .call(request)
-                    .await
-                    .map(ServiceResponse::map_into_left_body)
+            match authorized {
+                Err(e) => unauthorized_response(request.request(), e, realm),
+                Ok(username) => {
+                    request
+                        .extensions_mut()
+                        .insert(ApiPrincipal::User(username));
+                    service
+                        .call(request)
+                        .await
+                        .map(ServiceResponse::map_into_left_body)
+                }
             }
         })
     }

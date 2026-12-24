@@ -43,7 +43,7 @@ pub fn validate_local_transfer_path(path: &Path) -> anyhow::Result<PathBuf> {
     Ok(canonical)
 }
 
-/// Reject upgrade filenames that would escape `/tmp/os_upgrade` or inject a shell.
+/// Keep the upgrade filename inside its per-transfer staging directory.
 pub fn sanitize_upgrade_filename(name: &OsStr) -> anyhow::Result<PathBuf> {
     let path = Path::new(name);
     if path.as_os_str().is_empty() {

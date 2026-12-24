@@ -23,20 +23,14 @@ use actix_web::{
 #[cfg(target_os = "linux")]
 use futures::StreamExt;
 #[cfg(target_os = "linux")]
-use inotify::WatchMask;
-#[cfg(target_os = "linux")]
-use inotify::{EventMask, Inotify};
+use inotify::{Inotify, WatchMask};
 use std::{
     future::{ready, Ready},
     io,
     time::Duration,
 };
 use std::{rc::Rc, sync::Arc};
-use tokio::{
-    fs::OpenOptions,
-    io::{AsyncBufReadExt, BufReader},
-    sync::Mutex,
-};
+use tokio::sync::Mutex;
 
 const SHADOW_FILE: &str = "/etc/shadow";
 
@@ -91,20 +85,17 @@ impl LinuxAuthenticator {
     #[cfg(target_os = "linux")]
     async fn auto_reload(&self) -> std::io::Result<()> {
         let inotify = Inotify::init()?;
-        let mask = WatchMask::DELETE_SELF | WatchMask::CLOSE_WRITE;
+        // Account tools replace the shadow file atomically.
+        let mask = WatchMask::CLOSE_WRITE | WatchMask::MOVED_TO | WatchMask::DELETE;
 
-        inotify.watches().add(SHADOW_FILE, mask)?;
-        let buffer = [0; 256];
+        inotify.watches().add("/etc", mask)?;
+        let buffer = [0; 4096];
         let mut event_stream = inotify.into_event_stream(buffer)?;
 
         let context = self.context.clone();
         tokio::spawn(async move {
             while let Some(Ok(event)) = event_stream.next().await {
-                if EventMask::DELETE_SELF == event.mask {
-                    if let Err(e) = event_stream.watches().add(SHADOW_FILE, mask) {
-                        tracing::error!("error rebinding shadow file watcher: {e}");
-                        break;
-                    }
+                if event.name.is_some_and(|name| name != "shadow") {
                     continue;
                 }
 
@@ -123,33 +114,31 @@ impl LinuxAuthenticator {
         Ok(())
     }
 
-    async fn parse_shadow_file() -> io::Result<impl Iterator<Item = (String, String)>> {
-        let file = OpenOptions::new().read(true).open(SHADOW_FILE).await?;
-
-        let mut password_hashes: Vec<(String, String)> = Vec::new();
-        let mut read_buffer = BufReader::new(file);
-
-        loop {
-            let mut line = String::new();
-            let bytes_read = read_buffer.read_line(&mut line).await?;
-            if bytes_read == 0 {
-                break;
-            }
-
-            let mut items = line.splitn(3, ':');
-            let username = items.next();
-            let password = items.next();
-            let (Some(user), Some(pass)) = (username, password) else {
-                break;
-            };
-
-            if !pass.starts_with('*') {
-                password_hashes.push((user.to_string(), pass.to_string()));
-                tracing::debug!("loaded user {user}");
-            }
-        }
-        Ok(password_hashes.into_iter())
+    pub async fn refresh_passwords(&self) -> io::Result<()> {
+        let mut context = self.context.lock().await;
+        context.reload_password_cache(Self::parse_shadow_file().await?);
+        Ok(())
     }
+
+    async fn parse_shadow_file() -> io::Result<impl Iterator<Item = (String, String)>> {
+        let shadow = tokio::fs::read_to_string(SHADOW_FILE).await?;
+        let hashes: Vec<_> = password_entries(&shadow)
+            .filter(|(_, hash)| password_enabled(hash))
+            .map(|(username, hash)| (username.to_owned(), hash.to_owned()))
+            .collect();
+        Ok(hashes.into_iter())
+    }
+}
+
+pub(crate) fn password_entries(shadow: &str) -> impl Iterator<Item = (&str, &str)> {
+    shadow.lines().filter_map(|line| {
+        let mut fields = line.split(':');
+        Some((fields.next()?, fields.next()?))
+    })
+}
+
+pub(crate) fn password_enabled(hash: &str) -> bool {
+    !hash.is_empty() && !hash.starts_with(['*', '!'])
 }
 
 impl<S, B> Transform<S, ServiceRequest> for LinuxAuthenticator

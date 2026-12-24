@@ -42,8 +42,8 @@ export function usePowerNodeMutation() {
       return response.data.response[0].result;
     },
     onSettled: () => {
-      // Invalidate the query for the power tab data
       void queryClient.invalidateQueries({ queryKey: ["nodesTabData"] });
+      return queryClient.invalidateQueries({ queryKey: ["powerTabData"] });
     },
   });
 }
@@ -83,6 +83,7 @@ export function useSetNodeInfoMutation() {
 
 export function useResetNodeMutation() {
   const api = useAxiosWithAuth();
+  const queryClient = useQueryClient();
 
   return useMutation({
     mutationKey: ["setResetNodeMutation"],
@@ -96,6 +97,8 @@ export function useResetNodeMutation() {
       });
       return response.data.response[0].result;
     },
+    onSettled: () =>
+      queryClient.invalidateQueries({ queryKey: ["powerTabData"] }),
   });
 }
 

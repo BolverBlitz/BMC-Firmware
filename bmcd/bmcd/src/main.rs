@@ -59,7 +59,12 @@ const HTTP_PORT: u16 = 80;
 
 #[actix_web::main]
 async fn main() -> anyhow::Result<()> {
-    let config = Config::load(&config_path()).context("Error parsing config file")?;
+    let args = arguments();
+    if let Some(target) = args.get_one::<String>("switch-links") {
+        return switch::links::trial(target);
+    }
+    let config = Config::load(args.get_one::<PathBuf>("config").expect("config required"))
+        .context("Error parsing config file")?;
     let _logger_lifetime = init_logger(&config.log);
 
     let tls = load_tls_config(&config)?;
@@ -80,7 +85,9 @@ async fn main() -> anyhow::Result<()> {
 
     run_event_listener(bmc.clone().into_inner())?;
 
+    switch::links::restore();
     switch::start_sampler();
+    let user_accounts = Data::new(api::users::UserAccounts::new());
     let run_server = HttpServer::new(move || {
         let www_root = config.www.clone();
         App::new()
@@ -90,8 +97,11 @@ async fn main() -> anyhow::Result<()> {
                     .app_data(bmc.clone())
                     .app_data(streaming_data_service.clone())
                     .app_data(serial_service.clone())
+                    .app_data(Data::from(authentication.clone()))
+                    .app_data(user_accounts.clone())
                     .configure(serial_config)
                     .configure(switch::routes)
+                    .configure(api::users::routes)
                     // Legacy API
                     .configure(legacy::config),
             )
@@ -167,18 +177,22 @@ fn init_logger(log_config: &Log) -> WorkerGuard {
     guard
 }
 
-fn config_path() -> PathBuf {
+fn arguments() -> clap::ArgMatches {
     command!()
         .arg(
             Arg::new("config")
                 .long("config")
                 .value_parser(value_parser!(PathBuf))
-                .required(true),
+                .required_unless_present("switch-links"),
+        )
+        .arg(
+            Arg::new("switch-links")
+                .long("switch-links")
+                .hide(true)
+                .conflicts_with("config")
+                .value_parser(["old", "new"]),
         )
         .get_matches()
-        .get_one::<PathBuf>("config")
-        .expect("`config` argument required")
-        .into()
 }
 
 fn load_keys_from_pem<P: AsRef<Path>>(

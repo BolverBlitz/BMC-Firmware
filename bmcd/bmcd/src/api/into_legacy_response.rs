@@ -95,7 +95,18 @@ impl From<SerialError> for LegacyResponse {
     }
 }
 
-impl ResponseError for LegacyResponse {}
+impl ResponseError for LegacyResponse {
+    fn status_code(&self) -> StatusCode {
+        match self {
+            LegacyResponse::Error(status, _) => *status,
+            _ => StatusCode::INTERNAL_SERVER_ERROR,
+        }
+    }
+
+    fn error_response(&self) -> HttpResponse {
+        LegacyResponse::Error(self.status_code(), self.to_string().into()).into()
+    }
+}
 
 impl Display for LegacyResponse {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

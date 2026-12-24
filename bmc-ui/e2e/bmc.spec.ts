@@ -29,6 +29,10 @@ test("About shows firmware and daemon versions separately (BMC-Firmware #240)", 
 }) => {
   await page.goto("/about");
   const main = page.locator("main");
+  await expect(page).toHaveURL(/\/settings\/?$/);
+  await expect(page.getByRole("link", { name: "About" })).toHaveCount(0);
+  await expect(main.getByRole("heading", { name: "About" })).toBeVisible();
+  await expect(main.getByText("Temporary test boot")).toBeVisible();
 
   await expect(
     main.getByText("Firmware version", { exact: true })
@@ -39,10 +43,30 @@ test("About shows firmware and daemon versions separately (BMC-Firmware #240)", 
   await expect(page.locator("body")).not.toContainText("vundefined");
 });
 
+test("System shows production and falls back safely for older firmware", async ({
+  page,
+}) => {
+  let mode: string | undefined = "production";
+  await page.route(/\/api\/bmc\?opt=get&type=about$/, async (route) => {
+    const response = await route.fetch();
+    const json = (await response.json()) as {
+      response: { result: { boot_mode?: string } }[];
+    };
+    json.response[0].result.boot_mode = mode;
+    await route.fulfill({ response, json });
+  });
+  await page.goto("/settings");
+  await expect(page.getByText("Production", { exact: true })).toBeVisible();
+  mode = undefined;
+  await page.reload();
+  await expect(page.getByText("Unknown", { exact: true })).toBeVisible();
+});
+
 test("failed firmware upgrade shows the BMC error (BMC-UI #19)", async ({
   page,
 }) => {
   await page.goto("/firmware-upgrade");
+  await expect(page).toHaveURL(/\/settings\/firmware$/);
   await page.locator('input[name="file"]').setInputFiles({
     name: "bmc-test.tpu",
     mimeType: "application/octet-stream",
@@ -56,6 +80,275 @@ test("failed firmware upgrade shows the BMC error (BMC-UI #19)", async ({
   ).toBeVisible();
 });
 
+test("settings contain BMC maintenance and link to firmware and users", async ({
+  page,
+}) => {
+  await page.goto("/info");
+  const main = page.locator("main");
+  await expect(
+    main.getByRole("button", { name: "Reboot", exact: true })
+  ).toHaveCount(0);
+  await expect(
+    main.getByRole("button", { name: /reload daemon/i })
+  ).toHaveCount(0);
+  await main.getByRole("link", { name: "Settings" }).click();
+  const reload = page.waitForResponse(/\/api\/bmc\?opt=set&type=reload$/);
+  await main.getByRole("button", { name: /reload daemon/i }).click();
+  expect((await reload).ok()).toBe(true);
+  await main.getByRole("button", { name: "Reboot", exact: true }).click();
+  const reboot = page.waitForResponse(/\/api\/bmc\?opt=set&type=reboot$/);
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: "Reboot" })
+    .click();
+  expect((await reboot).ok()).toBe(true);
+  await expect(main.getByRole("link", { name: /firmware/i })).toHaveAttribute(
+    "href",
+    "/settings/firmware"
+  );
+  await main.getByRole("link", { name: "Users" }).click();
+  await expect(page).toHaveURL(/\/settings\/users$/);
+  await expect(main.getByText("turing", { exact: true })).toBeVisible();
+});
+
+test("stock sshd allows password accounts without managed keys", async ({
+  page,
+}) => {
+  await page.route("**/api/bmc/users", async (route) => {
+    if (route.request().method() !== "GET") return route.continue();
+    const response = await route.fetch();
+    const users = (await response.json()) as Record<string, unknown>[];
+    await route.fulfill({
+      response,
+      json: users.map((user) => ({ ...user, ssh_keys: null })),
+    });
+  });
+  await page.goto("/settings/users");
+  await page.getByRole("button", { name: "Add user" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(
+    page.getByText(/SSH public keys|Managed SSH keys|SSH only/)
+  ).toHaveCount(0);
+  await dialog.getByLabel("Username").fill("trialops");
+  for (const label of [
+    "Manage users",
+    "Node Firmware",
+    "Node Power",
+    "Node Terminal",
+    "Network",
+  ]) {
+    await expect(dialog.getByLabel(label, { exact: true })).not.toBeChecked();
+  }
+  await expect(dialog.getByLabel("New password")).toHaveAttribute(
+    "required",
+    ""
+  );
+  await dialog.getByLabel("New password").fill("test login password");
+  await dialog.getByRole("button", { name: "Save" }).click();
+  const row = page.getByRole("listitem").filter({ hasText: "trialops" });
+  await expect(
+    page.getByRole("heading", { name: "Users (Web & SSH)" })
+  ).toBeVisible();
+  await expect(row).not.toContainText("Web UI and SSH");
+  await row.getByRole("button", { name: "Permissions" }).click();
+  await dialog.getByLabel("Manage users").check();
+  await dialog.getByLabel("Node Power").check();
+  await dialog.getByLabel("Node Terminal").check();
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(row.getByText("Manage users", { exact: true })).toBeVisible();
+  await row.getByRole("button", { name: "Permissions" }).click();
+  await expect(dialog.getByLabel("Node Power")).toBeChecked();
+  await expect(dialog.getByLabel("Node Terminal")).toBeChecked();
+  await expect(dialog.getByLabel("Network", { exact: true })).not.toBeChecked();
+  await expect(dialog.getByLabel("Node Firmware")).not.toBeChecked();
+  await dialog.getByLabel("Node Terminal").uncheck();
+  await dialog.getByLabel("Node Firmware").check();
+  await dialog.getByLabel("Network", { exact: true }).check();
+  await dialog.getByLabel("Manage users").uncheck();
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(row.getByText("Manage users", { exact: true })).toHaveCount(0);
+  await expect(row.getByText("Node Power")).toBeVisible();
+  await expect(row.getByText("Node Firmware")).toBeVisible();
+  await expect(row.getByText("Network")).toBeVisible();
+  await expect(row.getByText("Node Terminal")).toHaveCount(0);
+  await expect(row.getByText(/SSH public keys|Managed SSH keys/)).toHaveCount(
+    0
+  );
+  await row.getByRole("button", { name: "Password", exact: true }).click();
+  await expect(dialog.getByRole("checkbox")).toHaveCount(0);
+  await dialog.getByLabel("New password").fill("another test password");
+  const change = page.waitForRequest("**/users/trialops/password");
+  await dialog.getByRole("button", { name: "Save" }).click();
+  expect((await change).postDataJSON()).toEqual({
+    mode: "password",
+    password: "another test password",
+  });
+  await row.getByRole("button", { name: "Delete user" }).click();
+  await dialog.getByRole("button", { name: "Delete user" }).click();
+  await expect(row).toHaveCount(0);
+});
+
+test("delegated managers can add users but cannot delegate or edit protected accounts", async ({
+  page,
+}) => {
+  await page.route("**/api/bmc/users", (route) =>
+    route.fulfill({
+      json: [
+        {
+          username: "turing",
+          builtin: true,
+          password_enabled: true,
+          ssh_keys: null,
+          manage_users: true,
+          can_edit: false,
+          can_delegate: false,
+        },
+        {
+          username: "operator",
+          builtin: false,
+          password_enabled: true,
+          ssh_keys: null,
+          manage_users: true,
+          can_edit: false,
+          can_delegate: false,
+        },
+        {
+          username: "ordinary",
+          builtin: false,
+          password_enabled: true,
+          ssh_keys: null,
+          manage_users: false,
+          can_edit: true,
+          can_delegate: false,
+        },
+      ],
+    })
+  );
+  await page.goto("/settings/users");
+  await expect(
+    page.getByRole("button", { name: "Password", exact: true })
+  ).toHaveCount(1);
+  await expect(page.getByRole("button", { name: "Permissions" })).toHaveCount(
+    0
+  );
+  await page.getByRole("button", { name: "Add user" }).click();
+  await expect(page.getByRole("dialog").getByRole("checkbox")).toHaveCount(0);
+});
+
+test("user settings create, edit and delete an SSH-only account", async ({
+  page,
+}) => {
+  await page.goto("/settings/users");
+  await page.getByRole("button", { name: "Add user" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Username").fill("bmcoperator");
+  await dialog.getByRole("checkbox", { name: "SSH only" }).check();
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(dialog.getByRole("alert")).toContainText("Add at least one");
+
+  const key =
+    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIPvye3unJKfZYs38+9ocYGQwK8uGovZiBeOQNcVkZKz playwright";
+  await dialog.getByRole("textbox", { name: "SSH public keys" }).fill(key);
+  await dialog.getByRole("button", { name: "Save" }).click();
+  const row = page.getByRole("listitem").filter({ hasText: "bmcoperator" });
+  await expect(row).toContainText("SSH only");
+  await expect(row).toContainText("Managed SSH keys (1)");
+
+  await row.getByRole("button", { name: "Password", exact: true }).click();
+  await dialog.getByRole("checkbox", { name: "SSH only" }).uncheck();
+  await dialog.getByLabel("New password").fill("test login password");
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(row).not.toContainText("SSH only");
+
+  await row.getByRole("button", { name: "SSH public keys" }).click();
+  await expect(
+    dialog.getByRole("textbox", { name: "SSH public keys" })
+  ).toHaveValue(key);
+  await dialog.getByRole("textbox", { name: "SSH public keys" }).fill("");
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(row).toContainText("Managed SSH keys (0)");
+
+  await row.getByRole("button", { name: "Delete user" }).click();
+  await expect(dialog).toContainText("home directory");
+  await dialog.getByRole("button", { name: "Delete user" }).click();
+  await expect(row).toHaveCount(0);
+});
+
+for (const width of [390, 1280]) {
+  test(`a node row opens and tracks its flash operation at ${width}px`, async ({
+    page,
+  }) => {
+    let flashDone = false;
+    await page.route(/\/api\/bmc\?opt=get&type=flash$/, (route) =>
+      route.fulfill({
+        json: flashDone
+          ? { Done: {} }
+          : { Transferring: { bytes_written: 1024 } },
+      })
+    );
+    await page.route(/\/api\/bmc\?opt=set&type=flash&/, (route) =>
+      route.fulfill({ json: { handle: 8 } })
+    );
+
+    await page.setViewportSize({ width, height: 800 });
+    await page.goto("/flash-node");
+    await expect(page).toHaveURL(/\/nodes$/);
+    await expect(
+      page.getByRole("form", { name: "Manage connected nodes" })
+    ).toBeVisible();
+    await expect(page.getByRole("link", { name: "Flash Node" })).toHaveCount(0);
+
+    await page.getByRole("button", { name: "Edit" }).click();
+    const nodeName = page.locator('input[name="node-3-name"]');
+    await nodeName.fill("Unsaved name");
+    const flashButton = page.getByRole("button", { name: "Flash Node 3" });
+
+    await flashButton.click();
+    const flashDialog = page.getByRole("dialog", { name: "Flash Node 3" });
+    const imageUrl = "https://example.com/node.img";
+    await flashDialog
+      .getByRole("textbox", { name: /File \(remote or local\)/ })
+      .fill(imageUrl);
+    await flashDialog.getByRole("checkbox", { name: "Skip CRC" }).check();
+    await flashDialog.getByRole("textbox", { name: /SHA-256/ }).press("Enter");
+
+    const confirmation = page.getByRole("dialog", { name: "Install OS Image" });
+    await expect(confirmation).toContainText("Node 3");
+    await confirmation.getByRole("button", { name: "Cancel" }).click();
+    await expect(confirmation).toBeHidden();
+    await expect(flashDialog).toBeVisible();
+    await flashDialog.getByRole("button", { name: "Install OS" }).click();
+    const request = page.waitForRequest(/\/api\/bmc\?opt=set&type=flash&/);
+    await confirmation.getByRole("button", { name: "Continue" }).click();
+    const params = new URL((await request).url()).searchParams;
+    expect(params.get("node")).toBe("2");
+    expect(params.get("file")).toBe(imageUrl);
+    expect(params.get("skip_crc")).toBe("true");
+    await expect(flashDialog.getByRole("progressbar")).toBeVisible();
+    await expect(flashDialog.getByRole("status")).toContainText("node 3");
+
+    await flashDialog.getByRole("button", { name: "Close" }).click();
+    await expect(flashButton).toBeFocused();
+    await page.getByRole("button", { name: "Flash Node 2" }).click();
+    const otherDialog = page.getByRole("dialog", { name: "Flash Node 2" });
+    await expect(
+      otherDialog.getByRole("button", { name: "Install OS" })
+    ).toBeDisabled();
+    await expect(otherDialog.getByRole("progressbar")).toHaveCount(0);
+    await otherDialog.getByRole("button", { name: "Close" }).click();
+
+    await flashButton.click();
+    await expect(flashDialog.getByRole("progressbar")).toBeVisible();
+    flashDone = true;
+    await expect(flashDialog.getByRole("status")).toHaveText(
+      "Image flashed successfully to the node"
+    );
+    await flashDialog.getByRole("button", { name: "Close" }).click();
+    await expect(nodeName).toHaveValue("Unsaved name");
+    await expect(nodeName).toBeEnabled();
+  });
+}
+
 for (const width of [768, 800, 1024]) {
   test(`navigation tabs keep one line at ${width}px (BMC-Firmware #229)`, async ({
     page,
@@ -63,6 +356,8 @@ for (const width of [768, 800, 1024]) {
     await page.setViewportSize({ width, height: 800 });
     await page.goto("/info");
 
+    // Console and USB appear after the authenticated permissions query resolves.
+    await expect(page.locator("main nav a")).toHaveCount(6);
     // Count rendered text lines per tab. Flex items stretch to the tallest tab,
     // so comparing box heights would not catch a wrapped label.
     const lineCounts = await page.locator("main nav a").evaluateAll((links) =>
@@ -76,6 +371,102 @@ for (const width of [768, 800, 1024]) {
       })
     );
 
-    expect(lineCounts).toEqual([1, 1, 1, 1, 1, 1, 1, 1]);
+    expect(lineCounts).toEqual([1, 1, 1, 1, 1, 1]);
   });
 }
+
+test("node switches follow live power and clear stale readings", async ({
+  page,
+}) => {
+  const states = { node1: "1", node2: "0", node3: "Unknown", node4: "1" };
+  let unavailable = false;
+  const commands: string[] = [];
+  await page.route(/\/api\/bmc\?opt=get&type=power$/, (route) =>
+    unavailable
+      ? route.fulfill({ status: 503 })
+      : route.fulfill({ json: { response: [{ result: [states] }] } })
+  );
+  await page.route(/\/api\/bmc\?opt=set&type=(power|reset)&/, (route) => {
+    commands.push(new URL(route.request().url()).search);
+    return route.fulfill({ json: { response: [{ result: "ok" }] } });
+  });
+  await page.goto("/nodes");
+  const one = page.getByLabel("Toggle node 1 power");
+  const two = page.getByLabel("Toggle node 2 power");
+  const restarts = page.getByRole("button", { name: "Restart" });
+  await expect(one).toBeChecked();
+  await expect(two).not.toBeChecked();
+  await expect(restarts.nth(0)).toBeEnabled();
+  await expect(restarts.nth(1)).toBeDisabled();
+  await expect(page.getByText("Node 3 · Power unknown")).toBeVisible();
+  await expect(restarts.nth(2)).toBeDisabled();
+  await expect(page.getByLabel("Toggle node 4 power")).toBeChecked();
+
+  await one.click();
+  await expect(page.getByRole("dialog")).toContainText("Power off Node 1?");
+  states.node1 = "0";
+  await expect(one).not.toBeChecked({ timeout: 7000 });
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  expect(commands).toEqual([]);
+  await two.click();
+  await expect(page.getByRole("dialog")).toContainText("Power on Node 2?");
+  // Acknowledging a command alone must not change the reported state.
+  await page.getByRole("button", { name: "Continue" }).click();
+  await expect.poll(() => commands).toEqual(["?opt=set&type=power&node2=1"]);
+  await expect(two).toBeEnabled();
+  await expect(two).not.toBeChecked();
+  states.node2 = "1";
+  await expect(two).toBeChecked({ timeout: 7000 });
+  await expect(restarts.nth(1)).toBeEnabled();
+  unavailable = true;
+  await expect(page.getByText(/Power unknown/)).toHaveCount(4, {
+    timeout: 7000,
+  });
+  await expect(restarts.nth(1)).toBeDisabled();
+  unavailable = false;
+  await expect(two).toBeChecked({ timeout: 7000 });
+});
+
+test("node actions, USB, console and network reset respect the signed-in account", async ({
+  page,
+}) => {
+  const rights = {
+    admin: false,
+    node_power: false,
+    node_firmware: false,
+    node_terminal: false,
+    network: false,
+  };
+  await page.route("**/api/bmc/permissions", (route) =>
+    route.fulfill({ json: rights })
+  );
+  let connections = 0;
+  page.on("websocket", (ws) => {
+    if (ws.url().includes("/serial/ws")) connections++;
+  });
+  await page.goto("/console");
+  await expect(page).toHaveURL(/\/info$/);
+  expect(connections).toBe(0);
+  await expect(
+    page.getByRole("button", { name: "Reset Network" })
+  ).toBeDisabled();
+  await page.goto("/usb");
+  await expect(page).toHaveURL(/\/info$/);
+  await expect(
+    page.locator("nav a[href='/console'], nav a[href='/usb']")
+  ).toHaveCount(0);
+  await page.goto("/nodes");
+  const power = page.getByLabel("Toggle node 1 power");
+  const flash = page.getByRole("button", { name: "Flash Node 1" });
+  await expect(power).toBeDisabled();
+  await expect(flash).toHaveCount(0);
+  rights.node_power = true;
+  await page.reload();
+  await expect(power).toBeEnabled();
+  await expect(flash).toHaveCount(0);
+  rights.node_firmware = true;
+  rights.node_power = false;
+  await page.reload();
+  await expect(flash).toBeVisible();
+  await expect(power).toBeDisabled();
+});

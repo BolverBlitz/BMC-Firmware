@@ -103,7 +103,11 @@ impl Default for SerialConnections {
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
-    use actix_web::{web, App, HttpServer};
+    use crate::{
+        api::users::{Rights, UserAccounts},
+        authentication::authentication_service::ApiPrincipal,
+    };
+    use actix_web::{dev::Service, web, App, HttpMessage, HttpServer};
     use std::{os::fd::AsRawFd, time::Duration};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
@@ -120,8 +124,21 @@ mod tests {
             path
         });
         let serials = web::Data::new(SerialConnections::with_paths([115200; 4], paths));
+        let (accounts, revoke) = UserAccounts::for_test(
+            "ops",
+            Rights {
+                node_terminal: true,
+                ..Rights::default()
+            },
+        );
         let server = HttpServer::new(move || {
             App::new()
+                .app_data(accounts.clone())
+                .wrap_fn(|req, srv| {
+                    req.extensions_mut()
+                        .insert(ApiPrincipal::User("ops".into()));
+                    srv.call(req)
+                })
                 .app_data(serials.clone())
                 .service(web::scope("/api/bmc").configure(crate::serial_service::serial_config))
         })
@@ -156,6 +173,9 @@ mod tests {
                 if tag==0x82 {output.extend(data);} else {assert_eq!(tag,0x89);}
             }
             assert_eq!(output,b"boot");
+            revoke(Rights::default());
+            let mut end = [0; 128];
+            while socket.read(&mut end).await.unwrap() != 0 {}
         }).await.expect("serial upgrade or byte transfer timed out");
         handle.stop(false).await;
     }

@@ -11,14 +11,14 @@ export interface USBTabResponse {
   route: "Bmc" | "AlternativePort";
 }
 
-export interface PowerTabResponse {
-  node1: "0" | "1";
-  node2: "0" | "1";
-  node3: "0" | "1";
-  node4: "0" | "1";
-}
+const powerKeys = ["node1", "node2", "node3", "node4"] as const;
+export type PowerTabResponse = Record<
+  (typeof powerKeys)[number],
+  "0" | "1" | "Unknown"
+>;
 
 export interface AboutTabResponse {
+  boot_mode?: "trial" | "production" | "safe" | "unknown";
   board_model: string;
   board_revision: string;
   hostname: string;
@@ -82,26 +82,33 @@ export function useUSBTabData() {
 export function usePowerTabData() {
   const api = useAxiosWithAuth();
 
-  return useSuspenseQuery({
+  return useQuery({
     queryKey: ["powerTabData"],
+    retry: false,
+    gcTime: 0,
+    refetchInterval: 3000,
+    networkMode: "always",
     queryFn: async () => {
-      const response = await api.get<APIResponse<PowerTabResponse>>("/bmc", {
-        params: {
-          opt: "get",
-          type: "power",
-        },
+      const { data } = await api.get<APIResponse<[PowerTabResponse]>>("/bmc", {
+        params: { opt: "get", type: "power" },
+        timeout: 5000,
       });
-      return response.data.response[0].result;
+      const states = data.response[0].result[0];
+      return powerKeys.map((key) => {
+        const state = states[key];
+        return state === "1" ? true : state === "0" ? false : null;
+      });
     },
   });
 }
 
-export function useAboutTabData() {
+export function useAboutTabData(refreshBootMode = false) {
   const api = useAxiosWithAuth();
 
   return useSuspenseQuery({
     queryKey: ["aboutTabData"],
-    staleTime: 1000 * 60 * 60, // Valid for 1 hour
+    staleTime: refreshBootMode ? 0 : 1000 * 60 * 60,
+    refetchInterval: refreshBootMode ? 15000 : false,
     queryFn: async () => {
       const response = await api.get<APIResponse<AboutTabResponse>>("/bmc", {
         params: {

@@ -1,6 +1,55 @@
 import { type OptionalTranslations } from "@/locale/en";
 
 const translations = {
+  settings: {
+    title: "Ajustes",
+    system: "Sistema",
+    users: "Usuarios",
+    usersLoading: "Cargando usuarios…",
+    usersForbidden: "Esta cuenta no tiene permiso para gestionar usuarios.",
+    permissions: "Permisos",
+    manageUsers: "Gestionar usuarios",
+    manageUsersHelp:
+      "Solo root y turing pueden conceder permisos. Los gestores solo pueden editar cuentas normales cuyos permisos no excedan los propios. Los permisos se aplican a la web y a la API del BMC.",
+    usersUnavailable: "No se pudieron cargar los usuarios del BMC.",
+    addUser: "Añadir usuario",
+    usersTitle: "Usuarios (Web y SSH)",
+    node_firmware: "Firmware del nodo",
+    node_power: "Alimentación del nodo",
+    node_terminal: "Terminal del nodo",
+    network: "Red",
+    node_firmwareHelp:
+      "Grabar imágenes y cambiar el enrutamiento USB. La grabación reinicia el nodo.",
+    node_powerHelp:
+      "Encender, apagar y reiniciar nodos. También permite reiniciar el BMC.",
+    node_terminalHelp: "Leer y usar la consola serie.",
+    networkHelp:
+      "Cambiar el conmutador, las VLAN y QoS o reiniciar la red. Las métricas siempre son visibles.",
+    sshOnly: "Solo SSH",
+    sshKeyCount: "Claves SSH gestionadas ({{total}})",
+    password: "Contraseña",
+    sshKeys: "Claves públicas SSH",
+    deleteUser: "Eliminar usuario",
+    deleteDescription: "¿Eliminar a {{username}} y su directorio personal?",
+    keysDescription:
+      "Pega una clave pública OpenSSH por línea, hasta 16 claves.",
+    passwordDescription:
+      "Usa al menos 12 caracteres. Al cambiar la contraseña se cierran las sesiones web de la cuenta.",
+    newPassword: "Nueva contraseña",
+    keyRequired:
+      "Añade al menos una clave pública para el acceso solo por SSH.",
+    save: "Guardar",
+    saved: "Cambios de usuario guardados.",
+    rebootButton: "Reiniciar",
+    reloadDaemonButton: "Recargar Daemon",
+    rebootModalTitle: "¿Desea reiniciar?",
+    rebootModalDescription:
+      "Tenga en cuenta que los nodos perderán energía hasta que se reinicien.",
+    rebootSuccess: "El BMC se está reiniciando...",
+    rebootFailed: "Error al reiniciar BMC",
+    reloadDaemonSuccess: "El daemon BMC se está recargando...",
+    reloadDaemonFailed: "Error al recargar el daemon BMC",
+  },
   metrics: {
     traffic: "Tráfico",
     errors: "Errores y pérdidas",
@@ -29,7 +78,7 @@ const translations = {
       "El ancho de línea indica la descarga y subida por puerto. El switch suma el tráfico entrante de todos los puertos, incluidas las transferencias entre nodos.",
     flow: "Flujo de datos",
     perspective:
-      "RX = descarga, TX = subida. Perspectiva del nodo para los nodos y del switch para los puertos GE. Intervalo de muestreo {{ms}} ms · historial de 60 s.",
+      "RX = descarga, TX = subida. Perspectiva del nodo para los nodos y del switch para los puertos GE.",
     counters:
       "Desde el switch · Contadores totales por puerto. Los errores CRC están incluidos en los errores RX. Las pérdidas se cuentan por separado.",
     learned:
@@ -53,10 +102,17 @@ const translations = {
     qosUnsupported: "Esta firmware aún no admite límites QoS.",
     qosUnavailable: "QoS no disponible.",
     qosPending: "Prueba QoS pendiente ({{seconds}}s).",
-    qosHint:
-      "0 significa ilimitado. Los valores usan pasos de 8 kbit/s. 7 es la prioridad máxima.",
+    unlimited: "Sin límite",
+    qosHint: "7 es la prioridad máxima.",
   },
   hardware: {
+    portSettings: "Puertos / VLAN",
+    linkSpeed: "Velocidad del enlace",
+    autoSpeed: "Automática",
+    speedMismatch:
+      "GE0 y GE1 deben usar la misma velocidad de enlace para LACP.",
+    speedNote:
+      "Los cambios sin confirmar se revierten al cabo de 120 segundos.",
     console: "Consola",
     switch: "Switch",
     serial: "Consola serie",
@@ -90,7 +146,7 @@ const translations = {
     independent: "Independiente",
     activeBackup: "Active-backup",
     bondWarning:
-      "Usa el mismo perfil en ambos puertos GE. Configura el par LACP para 802.3ad. Desconecta el segundo cable al volver a independiente para evitar bucles. GE0 es el primario; una prueba fallida se revierte tras 120 segundos.",
+      "Usa el mismo perfil VLAN en ambos puertos GE. Configura el par LACP para 802.3ad. Desconecta el segundo cable al volver a independiente para evitar bucles. GE0 es el primario en modo activo-respaldo. Una prueba sin confirmar se revierte tras 120 segundos.",
     bondMismatch: "GE0 y GE1 deben tener perfiles VLAN idénticos.",
     off: "Abajo",
     on: "Activo",
@@ -123,7 +179,6 @@ const translations = {
     nodes: "Nodos",
     usb: "USB",
     firmwareUpgrade: "Actualizar Firmware",
-    flashNode: "Instalar SO",
     about: "Acerca de",
   },
   userNav: {
@@ -150,23 +205,14 @@ const translations = {
     fanControl: "Control de Ventilador",
     networkInterfaces: "Interfaces de Red",
     resetNetworkButton: "Restablecer Red",
-    bmc: "BMC",
-    rebootButton: "Reiniciar",
-    reloadDaemonButton: "Recargar Daemon",
-    rebootModalTitle: "¿Desea reiniciar?",
-    rebootModalDescription:
-      "Tenga en cuenta que los nodos perderán energía hasta que se reinicien.",
     backupSuccess: "Archivo de respaldo descargado con éxito.",
     backupFailed: "Error al respaldar datos de usuario.",
     resetNetworkSuccess: "Restablecimiento de red exitoso.",
     resetNetworkFailed: "Restablecimiento de red fallido.",
-    rebootSuccess: "El BMC se está reiniciando...",
-    rebootFailed: "Error al reiniciar BMC",
-    reloadDaemonSuccess: "El daemon BMC se está recargando...",
-    reloadDaemonFailed: "Error al recargar el daemon BMC",
   },
   nodes: {
-    header: "Controlar la fuente de alimentación de los nodos conectados",
+    powerUnknown: "Nodo {{nodeId}} · Alimentación desconocida",
+    header: "Administrar los nodos conectados",
     restartButton: "Reiniciar",
     editButton: "Editar",
     saveButton: "Guardar",
@@ -176,8 +222,8 @@ const translations = {
     nodeName: "Nombre del nodo",
     moduleName: "Nombre del módulo",
     powerManagement: "Gestión de energía",
-    nodeOn: "El nodo {{nodeId}} se encendió.",
-    nodeOff: "El nodo {{nodeId}} se apagó.",
+    nodeOn: "Se envió la orden de encendido al nodo {{nodeId}}.",
+    nodeOff: "Se envió la orden de apagado al nodo {{nodeId}}.",
     nodeRestarted: "El nodo {{nodeId}} se reinició.",
     pmError: "Error al cambiar el estado del nodo.",
     persistSuccess: "Información de nodos guardada.",
@@ -242,8 +288,9 @@ const translations = {
       "<0>Para finalizar la actualización, es necesario reiniciar el sistema.</0><1>¿Desea proceder con el reinicio ahora?</1><2>Los nodos perderán energía temporalmente hasta que se complete el proceso de reinicio.</2>",
   },
   flashNode: {
-    header: "Instalar una imagen de SO en un nodo seleccionado",
-    nodeSelect: "Nodo seleccionado:",
+    title: "Instalar SO",
+    targetTitle: "Instalar SO en el nodo {{nodeId}}",
+    description: "Selecciona un archivo de imagen local o introduce su URL.",
     fileInput: "Archivo (remoto o local):",
     shaInput: "SHA-256 (opcional):",
     skipCrc: "Omitir CRC",
@@ -251,7 +298,7 @@ const translations = {
     ariaProgress: "Progreso de instalación",
     flashModalTitle: "Instalar imagen de SO",
     flashModalDescription:
-      "Estás a punto de sobrescribir una nueva imagen en el nodo seleccionado.",
+      "Al instalar esta imagen se sobrescribirá el sistema existente en el nodo {{nodeId}}.",
     uploading: "Subiendo imagen al nodo {{nodeId}}...",
     flashing: "Flasheando imagen al nodo {{nodeId}}...",
     flashingCrc: "Verificando CRC y flasheando imagen al nodo {{nodeId}}...",
@@ -260,6 +307,11 @@ const translations = {
     successMessage: "Imagen flasheada con éxito al nodo",
   },
   about: {
+    bootMode: "Modo de arranque",
+    trial: "Arranque de prueba temporal",
+    production: "Producción",
+    safe: "Modo seguro",
+    unknownBoot: "Desconocido",
     boardModel: "Modelo de placa",
     hostname: "Nombre de host",
     daemonVersion: "Versión del daemon",

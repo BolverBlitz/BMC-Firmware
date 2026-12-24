@@ -1,10 +1,11 @@
-import { createLazyFileRoute } from "@tanstack/react-router";
+import { createLazyFileRoute, Navigate } from "@tanstack/react-router";
 import { TerminalSquare } from "lucide-react";
 import { useCallback, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { NodeConsole, type Status } from "@/components/NodeConsole";
 import { useNodesTabData } from "@/lib/api/get";
+import { usePermissions } from "@/lib/api/users";
 import { cn } from "@/lib/utils";
 
 export const Route = createLazyFileRoute("/_tabLayout/console")({
@@ -12,6 +13,16 @@ export const Route = createLazyFileRoute("/_tabLayout/console")({
 });
 
 function SerialConsole() {
+  const permissions = usePermissions();
+  if (permissions.pending) return null;
+  return permissions.node_terminal ? (
+    <SerialConsoleContent />
+  ) : (
+    <Navigate to="/info" replace />
+  );
+}
+
+function SerialConsoleContent() {
   const { t } = useTranslation();
   const { data: nodes } = useNodesTabData();
   const [node, select] = useState(0);

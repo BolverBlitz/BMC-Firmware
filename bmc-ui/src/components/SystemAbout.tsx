@@ -1,4 +1,3 @@
-import { createLazyFileRoute } from "@tanstack/react-router";
 import TimeAgo from "javascript-time-ago";
 import de from "javascript-time-ago/locale/de";
 import en from "javascript-time-ago/locale/en";
@@ -9,17 +8,10 @@ import zh from "javascript-time-ago/locale/zh";
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 
-import AboutSkeleton from "@/components/skeletons/about";
 import TableItem from "@/components/TableItem";
-import TabView from "@/components/TabView";
 import { useAboutTabData } from "@/lib/api/get";
 
-import { version } from "../../../package.json";
-
-export const Route = createLazyFileRoute("/_tabLayout/about")({
-  component: About,
-  pendingComponent: AboutSkeleton,
-});
+import { version } from "../../package.json";
 
 TimeAgo.addDefaultLocale(en);
 TimeAgo.addLocale(de);
@@ -28,18 +20,38 @@ TimeAgo.addLocale(nl);
 TimeAgo.addLocale(pl);
 TimeAgo.addLocale(zh);
 
-function About() {
+export default function SystemAbout() {
   const {
     t,
     i18n: { language },
   } = useTranslation();
-  const { data } = useAboutTabData();
+  const { data } = useAboutTabData(true);
 
   const timeAgo = useMemo(() => new TimeAgo(language), [language]);
 
   return (
-    <TabView>
+    <section aria-labelledby="system-about">
+      <h3 id="system-about" className="mb-5 text-lg font-bold">
+        {t("navigation.about")}
+      </h3>
       <dl className="flex flex-col">
+        <TableItem term={t("about.bootMode")}>
+          <span
+            className={
+              data.boot_mode === "trial"
+                ? "font-semibold text-amber-800 dark:text-amber-300"
+                : "font-semibold"
+            }
+          >
+            {data.boot_mode === "trial"
+              ? t("about.trial")
+              : data.boot_mode === "production"
+                ? t("about.production")
+                : data.boot_mode === "safe"
+                  ? t("about.safe")
+                  : t("about.unknownBoot")}
+          </span>
+        </TableItem>
         <TableItem term={t("about.boardModel")}>
           {data.board_model} (v{data.board_revision})
         </TableItem>
@@ -60,6 +72,6 @@ function About() {
         <TableItem term={t("about.apiVersion")}>{`v${data.api}`}</TableItem>
         <TableItem term={t("about.bmcUI")}>{`v${version}`}</TableItem>
       </dl>
-    </TabView>
+    </section>
   );
 }

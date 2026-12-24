@@ -4,6 +4,7 @@ import { type ReactNode, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 
 import { useFlash } from "@/hooks/use-flash";
+import { usePermissions } from "@/lib/api/users";
 import { cn } from "@/lib/utils";
 
 const navigationLinks = [
@@ -12,9 +13,7 @@ const navigationLinks = [
   { to: "/console", label: "hardware.console" },
   { to: "/switch", label: "hardware.switch" },
   { to: "/usb", label: "navigation.usb" },
-  { to: "/firmware-upgrade", label: "navigation.firmwareUpgrade" },
-  { to: "/flash-node", label: "navigation.flashNode" },
-  { to: "/about", label: "navigation.about" },
+  { to: "/settings", label: "settings.title" },
 ] as const;
 
 interface FlashingLinkProps {
@@ -73,15 +72,25 @@ export default function NavigationLinks({
   onClick?: () => void;
 }) {
   const { t } = useTranslation();
+  const { node_terminal, node_firmware } = usePermissions();
+  const links = useMemo(
+    () =>
+      navigationLinks.filter(
+        ({ to }) =>
+          (to !== "/console" || node_terminal) &&
+          (to !== "/usb" || node_firmware)
+      ),
+    [node_terminal, node_firmware]
+  );
   const { flashType, isFlashing } = useFlash();
 
   const renderLinks = useMemo(
     () =>
-      navigationLinks.map(({ to, label }) => {
+      links.map(({ to, label }) => {
         const isNodeFlashing =
-          isFlashing && flashType === "node" && to === "/flash-node";
+          isFlashing && flashType === "node" && to === "/nodes";
         const isFirmwareFlashing =
-          isFlashing && flashType === "firmware" && to === "/firmware-upgrade";
+          isFlashing && flashType === "firmware" && to === "/settings";
 
         return (
           <TabLink
@@ -93,16 +102,16 @@ export default function NavigationLinks({
           </TabLink>
         );
       }),
-    [isFlashing, flashType, t]
+    [isFlashing, flashType, t, links]
   );
 
   const renderMobileLinks = useMemo(
     () =>
-      navigationLinks.map(({ to, label }) => {
+      links.map(({ to, label }) => {
         const isNodeFlashing =
-          isFlashing && flashType === "node" && to === "/flash-node";
+          isFlashing && flashType === "node" && to === "/nodes";
         const isFirmwareFlashing =
-          isFlashing && flashType === "firmware" && to === "/firmware-upgrade";
+          isFlashing && flashType === "firmware" && to === "/settings";
 
         return (
           <MobileLink
@@ -115,7 +124,7 @@ export default function NavigationLinks({
           </MobileLink>
         );
       }),
-    [isFlashing, flashType, onClick, t]
+    [isFlashing, flashType, onClick, t, links]
   );
 
   if (isDesktop)

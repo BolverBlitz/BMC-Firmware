@@ -21,23 +21,23 @@ use crate::app::bmc_info::{
 };
 use crate::app::transfer_action::InitializeTransfer;
 use crate::app::transfer_action::UpgradeCommand;
+use crate::authentication::authentication_service::require_admin;
 use crate::hal::{NodeId, UsbMode, UsbRoute};
 use crate::serial_service::serial::SerialConnections;
 use crate::serial_service::{legacy_serial_get_handler, legacy_serial_set_handler};
-use crate::streaming_data_service::data_transfer::DataTransfer;
+use crate::streaming_data_service::data_transfer::{DataTransfer, UploadFrame, UploadSender};
 use crate::streaming_data_service::StreamingDataService;
 use crate::utils::transfer_source::{validate_download_url, validate_local_transfer_path};
 use actix_files::file_extension_to_mime;
 use actix_multipart::Multipart;
 use actix_web::guard::{fn_guard, GuardContext};
 use actix_web::http::{header, StatusCode};
-use actix_web::{get, post, web, HttpResponse, Responder};
+use actix_web::{get, post, web, HttpRequest, HttpResponse, Responder};
 use anyhow::Context;
 use async_compression::tokio::bufread::GzipEncoder;
 use async_compression::Level;
 use board_info::{self, BoardInfoAttribute};
 use bytes::Bytes;
-use humansize::{format_size, DECIMAL};
 use serde::Deserialize;
 use serde_json::json;
 use std::collections::HashMap;
@@ -53,10 +53,45 @@ use tokio_stream::wrappers::ReceiverStream;
 use tokio_stream::StreamExt;
 use tokio_util::io::{ReaderStream, StreamReader};
 
-use super::get_node_param;
+use super::{get_node_param, users};
+use crate::authentication::authentication_service::ApiPrincipal;
+use actix_web::HttpMessage;
+
+fn denied(error: actix_web::Error) -> LegacyResponse {
+    (error.as_response_error().status_code(), error.to_string()).into()
+}
+
+fn permit_legacy(request: &HttpRequest, ty: &str, is_set: bool) -> LegacyResult<()> {
+    match (ty, is_set) {
+        ("uart", _) => users::require(request, |r| r.node_terminal),
+        ("power" | "reset" | "reboot", true) => users::require(request, |r| r.node_power),
+        ("usb" | "usb_node1" | "usb_boot" | "clear_usb_boot" | "node_to_msd" | "flash", true) => {
+            users::require(request, |r| r.node_firmware)
+        }
+        ("network", true) => users::require(request, |r| r.network),
+        ("firmware", true) => require_admin(request, true),
+        _ => Ok(()),
+    }
+    .map_err(denied)
+}
+
+// Only administrators may operate on another user's transfer or a BMC update.
+fn transfer_actor(request: &HttpRequest) -> LegacyResult<Option<String>> {
+    if require_admin(request, true).is_ok() {
+        return Ok(None);
+    }
+    users::require(request, |r| r.node_firmware).map_err(denied)?;
+    match request.extensions().get::<ApiPrincipal>() {
+        Some(ApiPrincipal::User(name)) => Ok(Some(name.clone())),
+        _ => Err((StatusCode::FORBIDDEN, "Sign in required").into()),
+    }
+}
+
 type Query = web::Query<std::collections::HashMap<String, String>>;
 
-const MAX_UPLOAD_CHUNK: usize = 1024 * 1024;
+// Limit the 16-slot worker queue to 4 MiB of payload. Actix may combine
+// many network reads into a single multipart item of arbitrary length.
+const UPLOAD_BLOCK: usize = 256 * 1024;
 
 #[derive(Debug, Deserialize)]
 struct TransferQuery {
@@ -150,7 +185,8 @@ fn set_node_info_guard(context: &GuardContext<'_>) -> bool {
 }
 
 #[get("/backup")]
-async fn backup_handler() -> impl Responder {
+async fn backup_handler(request: HttpRequest) -> actix_web::Result<HttpResponse> {
+    require_admin(&request, true)?;
     let (tx, rx) = tokio::sync::mpsc::channel::<io::Result<Bytes>>(8);
 
     tokio::task::spawn_blocking(move || {
@@ -174,6 +210,7 @@ async fn backup_handler() -> impl Responder {
         let writer = ChannelWriter { tx: tx.clone() };
         let mut builder = tar::Builder::new(writer);
         builder.mode(tar::HeaderMode::Deterministic);
+        builder.follow_symlinks(false);
         if let Err(e) = builder
             .append_dir_all(".", "/mnt/overlay/upper/")
             .and_then(|_| builder.finish())
@@ -189,10 +226,10 @@ async fn backup_handler() -> impl Responder {
     );
     let reader = StreamReader::new(ReceiverStream::new(rx));
     let encoder = GzipEncoder::with_quality(reader, Level::Best);
-    HttpResponse::Ok()
+    Ok(HttpResponse::Ok()
         .insert_header(header::ContentType(file_extension_to_mime("gz")))
         .insert_header((header::CONTENT_DISPOSITION, content_disposition))
-        .streaming(ReaderStream::new(encoder))
+        .streaming(ReaderStream::new(encoder)))
 }
 
 #[get("/info")]
@@ -201,6 +238,7 @@ async fn info_handler() -> impl Responder {
 }
 
 async fn api_entry(
+    request: HttpRequest,
     bmc: web::Data<BmcApplication>,
     serial: web::Data<SerialConnections>,
     query: Query,
@@ -215,6 +253,9 @@ async fn api_entry(
         return LegacyResponse::bad_request("Missing `type` parameter");
     };
 
+    if let Err(error) = permit_legacy(&request, ty, is_set) {
+        return error;
+    }
     let bmc = bmc.as_ref();
     match (ty.as_ref(), is_set) {
         ("usb_boot", true) => usb_boot(bmc, query).await.into(),
@@ -279,6 +320,54 @@ fn os_release_fields(os_release: &HashMap<String, String>) -> OsReleaseFields {
     }
 }
 
+fn boot_mode(cmdline: &str, volume: Option<&str>) -> &'static str {
+    let has = |arg| cmdline.split_ascii_whitespace().any(|word| word == arg);
+    if has("safemode") {
+        return "safe";
+    }
+    // A trial can be promoted without rebooting. The live volume name then
+    // supersedes the initial kernel arguments, which still say tp2trial.
+    match volume {
+        Some("rootfs_new") => "trial",
+        Some("rootfs") => "production",
+        Some(_) => "unknown",
+        None if has("tp2trial") || has("ubi.block=0,rootfs_new") => "trial",
+        None if has("normalboot") && has("ubi.block=0,rootfs") => "production",
+        None => "unknown",
+    }
+}
+
+async fn current_boot_mode() -> &'static str {
+    let cmdline = tokio::fs::read_to_string("/proc/cmdline")
+        .await
+        .unwrap_or_default();
+    // /mnt/rom is the read-only lower filesystem after /sbin/preinit pivots.
+    let mounts = tokio::fs::read_to_string("/proc/self/mountinfo")
+        .await
+        .unwrap_or_default();
+    let device = mounts.lines().find_map(|line| {
+        let mut fields = line.split_ascii_whitespace();
+        let dev = fields.nth(2)?;
+        (fields.nth(1)? == "/mnt/rom" && line.contains(" - erofs ")).then_some(dev)
+    });
+    if let Some(device) = device {
+        if let Ok(path) = tokio::fs::read_link(format!("/sys/dev/block/{device}")).await {
+            if let Some(id) = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .and_then(|n| n.strip_prefix("ubiblock"))
+            {
+                if let Ok(name) =
+                    tokio::fs::read_to_string(format!("/sys/class/ubi/ubi{id}/name")).await
+                {
+                    return boot_mode(&cmdline, Some(name.trim()));
+                }
+            }
+        }
+    }
+    boot_mode(&cmdline, None)
+}
+
 fn about_body(
     fields: &OsReleaseFields,
     hostname: &str,
@@ -286,6 +375,7 @@ fn about_body(
     board_revision: &str,
     bmcd_version: &str,
     build_time: &str,
+    boot_mode: &str,
 ) -> serde_json::Value {
     json!(
         {
@@ -293,6 +383,7 @@ fn about_body(
             "board_revision": board_revision,
             "hostname": hostname,
             "api": API_VERSION,
+            "boot_mode": boot_mode,
             "version": fields.version.clone().unwrap_or_else(|| "unknown".to_string()),
             "bmcd_version": bmcd_version,
             "buildtime": build_time,
@@ -319,6 +410,7 @@ async fn get_about() -> impl Into<LegacyResponse> {
         &board_revision,
         env!("CARGO_PKG_VERSION"),
         build_time::build_time_utc!("%Y-%m-%d %H:%M:%S-00:00"),
+        current_boot_mode().await,
     )
 }
 
@@ -377,11 +469,15 @@ async fn get_node_info(bmc: &BmcApplication) -> impl Into<LegacyResponse> {
     }
 }
 async fn set_node_aux_info(
+    request: HttpRequest,
     bmc: web::Data<BmcApplication>,
     serial: web::Data<SerialConnections>,
     payload: web::Json<HashMap<NodeId, NodeInfo>>,
 ) -> impl Responder {
     let updates = payload.into_inner();
+    if updates.values().any(|info| info.uart_baud.is_some()) {
+        users::require(&request, |r| r.node_terminal).map_err(denied)?;
+    }
     for (node, info) in &updates {
         if let Some(baud) = info.uart_baud {
             serial.set_baud_rate(*node, baud).await?;
@@ -519,19 +615,19 @@ fn node_power_body(node1: &str, node2: &str, node3: &str, node4: &str) -> serde_
 
 async fn get_node_power(bmc: &BmcApplication) -> impl Into<LegacyResponse> {
     node_power_body(
-        &get_node_power_status(bmc, NodeId::Node1).await,
-        &get_node_power_status(bmc, NodeId::Node2).await,
-        &get_node_power_status(bmc, NodeId::Node3).await,
-        &get_node_power_status(bmc, NodeId::Node4).await,
+        power_status(bmc.get_node_power(NodeId::Node1).await),
+        power_status(bmc.get_node_power(NodeId::Node2).await),
+        power_status(bmc.get_node_power(NodeId::Node3).await),
+        power_status(bmc.get_node_power(NodeId::Node4).await),
     )
 }
 
-async fn get_node_power_status(bmc: &BmcApplication, node: NodeId) -> String {
-    let Ok(status) = bmc.get_node_power(node).await else {
-        return "Unknown".to_owned();
-    };
-
-    u8::from(status).to_string()
+fn power_status(reading: anyhow::Result<bool>) -> &'static str {
+    match reading {
+        Ok(true) => "1",
+        Ok(false) => "0",
+        Err(_) => "Unknown",
+    }
 }
 
 fn format_sdcard() -> impl Into<LegacyResponse> {
@@ -675,10 +771,13 @@ async fn handle_flash_status(flash: web::Data<StreamingDataService>) -> HttpResp
 }
 
 async fn handle_transfer_request(
+    request: HttpRequest,
     ss: web::Data<StreamingDataService>,
     bmc: web::Data<BmcApplication>,
     query: web::Query<TransferQuery>,
 ) -> LegacyResult<String> {
+    permit_legacy(&request, query.ty.as_deref().unwrap_or_default(), true)?;
+    let owner = transfer_actor(&request)?;
     let (process_name, upgrade_command) = match query.ty.as_deref() {
         Some("firmware") => (
             "firmware upgrade service".to_string(),
@@ -706,7 +805,9 @@ async fn handle_transfer_request(
     let transfer_request =
         InitializeTransfer::new(process_name, upgrade_command, data_transfer, do_crc);
 
-    let handle = ss.request_transfer(transfer_request.try_into()?).await?;
+    let handle = ss
+        .request_transfer(transfer_request.try_into()?, owner)
+        .await?;
     let json = json!({"handle": handle});
     Ok(json.to_string())
 }
@@ -772,48 +873,79 @@ pub fn try_map_sha256(value: Option<&String>) -> LegacyResult<Option<bytes::Byte
 }
 
 #[get("/upload/{handle}/cancel")]
-async fn cancel_file_upload(ss: web::Data<StreamingDataService>) -> impl Responder {
-    ss.cancel_all().await;
-    HttpResponse::Ok().finish()
+async fn cancel_file_upload(
+    request: HttpRequest,
+    handle: web::Path<u32>,
+    ss: web::Data<StreamingDataService>,
+) -> LegacyResult<Null> {
+    let actor = transfer_actor(&request)?;
+    ss.cancel_transfer(*handle, actor.as_deref()).await?;
+    Ok(Null)
 }
 
 #[post("/upload/{handle}")]
 async fn handle_file_upload(
+    request: HttpRequest,
     handle: web::Path<u32>,
     ss: web::Data<StreamingDataService>,
     mut payload: Multipart,
 ) -> impl Responder {
-    let (sender, size) = ss.take_sender(*handle).await?;
+    let actor = transfer_actor(&request)?;
+    let (sender, size) = ss.take_sender(*handle, actor.as_deref()).await?;
+    match forward_upload(&mut payload, &sender, size).await {
+        Ok(()) => Ok(Null),
+        Err(UploadError::Invalid(reason)) => {
+            let _ = ss.cancel_transfer(*handle, actor.as_deref()).await;
+            Err(LegacyResponse::bad_request(reason))
+        }
+        Err(UploadError::WorkerStopped) => Err(return_transfer_error(ss).await.into()),
+    }
+}
+
+#[derive(Debug)]
+enum UploadError {
+    Invalid(&'static str),
+    WorkerStopped,
+}
+
+async fn forward_upload(
+    payload: &mut Multipart,
+    sender: &UploadSender,
+    mut remaining: u64,
+) -> Result<(), UploadError> {
+    use UploadError::{Invalid, WorkerStopped};
     let Some(Ok(mut field)) = payload.next().await else {
-        return Err(LegacyResponse::bad_request("Multipart form invalid"));
+        return Err(Invalid("Multipart form invalid"));
     };
-
-    let mut bytes_send: u64 = 0;
-    while let Some(Ok(chunk)) = field.next().await {
-        let length = chunk.len();
-        if length > MAX_UPLOAD_CHUNK {
-            ss.cancel_all().await;
-            return Err(LegacyResponse::bad_request(format!(
-                "upload chunk exceeds {}",
-                format_size(MAX_UPLOAD_CHUNK as u64, DECIMAL)
-            )));
-        }
-        if sender.send(chunk).await.is_err() {
-            return Err(return_transfer_error(ss).await.into());
-        }
-
-        bytes_send += length as u64;
+    if remaining == 0 {
+        return Err(Invalid("Empty upload"));
     }
 
-    if bytes_send != size {
-        ss.cancel_all().await;
-        return Err(LegacyResponse::bad_request(format!(
-            "missing {} bytes",
-            format_size(size - bytes_send, DECIMAL)
-        )));
+    while let Some(item) = field.next().await {
+        let chunk = item.map_err(|_| Invalid("Incomplete multipart upload"))?;
+        remaining = remaining
+            .checked_sub(chunk.len() as u64)
+            .ok_or(Invalid("Upload exceeds declared file size"))?;
+        // Own each block separately so that a queued slice cannot keep a
+        // much larger multipart buffer alive while the worker is busy.
+        for block in chunk.chunks(UPLOAD_BLOCK) {
+            sender
+                .send(UploadFrame::Data(Bytes::copy_from_slice(block)))
+                .await
+                .map_err(|_| WorkerStopped)?;
+        }
     }
-
-    Ok(Null)
+    drop(field);
+    if remaining != 0 {
+        return Err(Invalid("Upload shorter than declared file size"));
+    }
+    if payload.next().await.is_some() {
+        return Err(Invalid("Expected exactly one complete file"));
+    }
+    sender
+        .send(UploadFrame::Complete)
+        .await
+        .map_err(|_| WorkerStopped)
 }
 
 /// When the channel gets dropped, give the worker some time to shutdown so that the
@@ -831,6 +963,160 @@ mod test {
 
     use super::*;
 
+    fn multipart(data: &[u8], end: &[u8]) -> Multipart {
+        use actix_web::http::header::{HeaderMap, HeaderValue, CONTENT_TYPE};
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            CONTENT_TYPE,
+            HeaderValue::from_static("multipart/form-data; boundary=example"),
+        );
+        let mut body = b"--example\r\nContent-Disposition: form-data; name=\"file\"; filename=\"test.tpu\"\r\n\r\n".to_vec();
+        body.extend_from_slice(data);
+        body.extend_from_slice(end);
+        Multipart::new(&headers, tokio_stream::once(Ok(Bytes::from(body))))
+    }
+
+    #[actix_web::test]
+    async fn large_multipart_item_is_split_in_order_with_backpressure() {
+        let data: Vec<u8> = (0..5 * 1024 * 1024 + 57).map(|i| (i % 251) as u8).collect();
+        let mut payload = multipart(&data, b"\r\n--example--\r\n");
+        let (sender, mut rx) = tokio::sync::mpsc::channel(1);
+        let receive = async {
+            let mut output = Vec::new();
+            while let UploadFrame::Data(bytes) = rx.recv().await.unwrap() {
+                assert!(!bytes.is_empty() && bytes.len() <= UPLOAD_BLOCK);
+                output.extend_from_slice(&bytes);
+            }
+            output
+        };
+        let (result, output) = tokio::join!(
+            async {
+                let result = forward_upload(&mut payload, &sender, data.len() as u64).await;
+                drop(sender);
+                result
+            },
+            receive
+        );
+        result.unwrap();
+        assert_eq!(output, data);
+    }
+
+    #[actix_web::test]
+    async fn interrupted_or_mismatched_upload_never_reaches_clean_eof() {
+        use tokio::io::AsyncReadExt;
+        for (len, end) in [(2, "\r\n--example--\r\n"), (4, "\r\n--example--\r\n"),
+            (3, ""), (3, "\r\n--example\r\nContent-Disposition: form-data; name=\"extra\"\r\n\r\nx\r\n--example--\r\n")] {
+            let mut transfer = DataTransfer::remote("test.tpu".into(), len, 16, None);
+            let sender = transfer.sender_half().unwrap();
+            let mut payload = multipart(b"abc", end.as_bytes());
+            assert!(matches!(forward_upload(&mut payload, &sender, len).await, Err(UploadError::Invalid(_))));
+            drop(sender);
+            let mut reader = transfer.reader().await.unwrap();
+            let err = reader.read_to_end(&mut Vec::new()).await.unwrap_err();
+            assert_eq!(err.kind(), io::ErrorKind::UnexpectedEof);
+        }
+    }
+
+    #[actix_web::test]
+    async fn multipart_reader_finishes_only_after_size_and_checksum_match() {
+        use sha2::{Digest, Sha256};
+        use tokio::io::AsyncReadExt;
+        for expected in [b"abc", b"xyz"] {
+            let mut transfer = DataTransfer::remote(
+                "test.tpu".into(),
+                3,
+                16,
+                Some(Bytes::copy_from_slice(&Sha256::digest(expected))),
+            );
+            let sender = transfer.sender_half().unwrap();
+            let mut payload = multipart(b"abc", b"\r\n--example--\r\n");
+            forward_upload(&mut payload, &sender, 3).await.unwrap();
+            let mut reader = transfer.reader().await.unwrap();
+            let mut out = Vec::new();
+            assert_eq!(
+                reader.read_to_end(&mut out).await.is_ok(),
+                expected == b"abc"
+            );
+            assert_eq!(out, b"abc");
+        }
+    }
+
+    #[actix_web::test]
+    async fn legacy_result_preserves_permission_denial_on_the_wire() {
+        use actix_web::{test, App};
+        async fn denied_transfer() -> LegacyResult<String> {
+            Err(denied(actix_web::error::ErrorForbidden(
+                "Permission required",
+            )))
+        }
+        let app = test::init_service(App::new().route("/", web::get().to(denied_transfer))).await;
+        let response = test::call_service(&app, test::TestRequest::get().to_request()).await;
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+        let body: serde_json::Value = test::read_body_json(response).await;
+        assert_eq!(body["response"][0]["result"], "Permission required");
+    }
+
+    #[test]
+    fn legacy_rights_are_independent_and_do_not_grant_bmc_updates() {
+        use users::{Rights, UserAccounts};
+        let (accounts, update) = UserAccounts::for_test("ops", Rights::default());
+        let request = actix_web::test::TestRequest::default()
+            .app_data(accounts)
+            .to_http_request();
+        request
+            .extensions_mut()
+            .insert(ApiPrincipal::User("ops".into()));
+        for bits in 0..16 {
+            let r = Rights {
+                node_power: bits & 1 != 0,
+                node_terminal: bits & 2 != 0,
+                node_firmware: bits & 4 != 0,
+                network: bits & 8 != 0,
+            };
+            update(r);
+            for ty in ["power", "reset", "reboot"] {
+                assert_eq!(permit_legacy(&request, ty, true).is_ok(), r.node_power);
+            }
+            for ty in [
+                "usb",
+                "usb_node1",
+                "usb_boot",
+                "clear_usb_boot",
+                "node_to_msd",
+                "flash",
+            ] {
+                assert_eq!(permit_legacy(&request, ty, true).is_ok(), r.node_firmware);
+            }
+            for write in [false, true] {
+                assert_eq!(
+                    permit_legacy(&request, "uart", write).is_ok(),
+                    r.node_terminal
+                );
+            }
+            assert!(permit_legacy(&request, "power", false).is_ok());
+            assert!(permit_legacy(&request, "network", false).is_ok());
+            assert_eq!(permit_legacy(&request, "network", true).is_ok(), r.network);
+            assert_eq!(transfer_actor(&request).is_ok(), r.node_firmware);
+            assert!(permit_legacy(&request, "firmware", true).is_err());
+        }
+    }
+
+    #[test]
+    fn trial_promotion_safe_mode_and_unknown_boot_sources() {
+        let trial = "ubi.block=0,rootfs_new root=254:0 tp2trial";
+        assert_eq!(boot_mode(trial, None), "trial");
+        assert_eq!(boot_mode(trial, Some("rootfs")), "production");
+        assert_eq!(boot_mode("postupdate", Some("rootfs_new")), "trial");
+        assert_eq!(
+            boot_mode("ubi.block=0,rootfs normalboot", None),
+            "production"
+        );
+        assert_eq!(boot_mode("safemode", Some("rootfs")), "safe");
+        assert_eq!(boot_mode("root=PARTUUID=abc normalboot", None), "unknown");
+        assert_eq!(boot_mode("notp2trial", None), "unknown");
+        assert_eq!(boot_mode("", Some("rootfs_prev")), "unknown");
+    }
+
     #[test]
     fn about_keeps_firmware_version_apart_from_daemon_version() {
         let os_release = HashMap::from([
@@ -847,8 +1133,10 @@ mod test {
             "1.0",
             "2.4.0",
             "2026-11-06 10:00:00-00:00",
+            "trial",
         );
 
+        assert_eq!(body["boot_mode"], "trial");
         assert_eq!(body["version"], "2.3.4");
         assert_eq!(body["bmcd_version"], "2.4.0");
         assert_eq!(body["buildroot"], "Buildroot 2026.08");
@@ -868,6 +1156,7 @@ mod test {
             "",
             env!("CARGO_PKG_VERSION"),
             "2026-11-06 10:00:00-00:00",
+            "unknown",
         );
 
         assert_eq!(body["version"], "unknown");
@@ -887,14 +1176,19 @@ mod test {
 
     #[test]
     fn node_power_uses_node1_to_node4_keys() {
-        let body = node_power_body("1", "0", "1", "0");
+        let body = node_power_body(
+            power_status(Ok(true)),
+            power_status(Ok(false)),
+            power_status(Err(anyhow::anyhow!("GPIO unavailable"))),
+            power_status(Ok(false)),
+        );
 
         assert_eq!(
             body,
             json!([{
                 "node1": "1",
                 "node2": "0",
-                "node3": "1",
+                "node3": "Unknown",
                 "node4": "0",
             }])
         );

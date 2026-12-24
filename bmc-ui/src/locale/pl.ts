@@ -2,6 +2,54 @@
 import { type OptionalTranslations } from "@/locale/en";
 
 const translations = {
+  settings: {
+    title: "Ustawienia",
+    system: "System",
+    users: "Użytkownicy",
+    usersLoading: "Ładowanie użytkowników…",
+    usersForbidden: "To konto nie ma uprawnień do zarządzania użytkownikami.",
+    permissions: "Uprawnienia",
+    manageUsers: "Zarządzanie użytkownikami",
+    manageUsersHelp:
+      "Tylko root i turing mogą nadawać uprawnienia. Zarządzający mogą edytować zwykłe konta o uprawnieniach nieprzekraczających ich własnych. Uprawnienia dotyczą interfejsu WWW i API BMC.",
+    usersUnavailable: "Nie udało się wczytać użytkowników BMC.",
+    addUser: "Dodaj użytkownika",
+    usersTitle: "Użytkownicy (WWW i SSH)",
+    node_firmware: "Firmware węzła",
+    node_power: "Zasilanie węzła",
+    node_terminal: "Terminal węzła",
+    network: "Sieć",
+    node_firmwareHelp:
+      "Wgrywanie obrazów i przełączanie USB. Wgranie obrazu restartuje węzeł.",
+    node_powerHelp: "Włączanie, wyłączanie i restart węzłów oraz restart BMC.",
+    node_terminalHelp: "Odczyt i obsługa konsoli szeregowej.",
+    networkHelp:
+      "Zmiana ustawień przełącznika, VLAN i QoS oraz reset sieci. Statystyki są zawsze widoczne.",
+    sshOnly: "Tylko SSH",
+    sshKeyCount: "Zarządzane klucze SSH ({{total}})",
+    password: "Hasło",
+    sshKeys: "Klucze publiczne SSH",
+    deleteUser: "Usuń użytkownika",
+    deleteDescription: "Usunąć użytkownika {{username}} i jego katalog domowy?",
+    keysDescription:
+      "Wklej po jednym kluczu publicznym OpenSSH w wierszu, maksymalnie 16.",
+    passwordDescription:
+      "Użyj co najmniej 12 znaków. Zmiana hasła kończy sesje WWW konta.",
+    newPassword: "Nowe hasło",
+    keyRequired:
+      "Dodaj co najmniej jeden klucz publiczny do dostępu tylko przez SSH.",
+    save: "Zapisz",
+    saved: "Zapisano zmiany użytkownika.",
+    rebootButton: "Uruchom ponownie",
+    reloadDaemonButton: "Przeładuj demona",
+    rebootModalTitle: "Czy chcesz ponownie uruchomić?",
+    rebootModalDescription:
+      "Pamiętaj, że węzły stracą zasilanie do czasu ponownego uruchomienia.",
+    rebootSuccess: "BMC jest ponownie uruchamiany...",
+    rebootFailed: "Nie udało się ponownie uruchomić BMC",
+    reloadDaemonSuccess: "Demon BMC jest przeładowywany...",
+    reloadDaemonFailed: "Nie udało się przeładować demona BMC",
+  },
   metrics: {
     traffic: "Ruch sieciowy",
     errors: "Błędy i odrzucenia",
@@ -30,7 +78,7 @@ const translations = {
       "Grubość linii pokazuje sumę pobierania i wysyłania na porcie. Przełącznik sumuje ruch przychodzący na wszystkich portach, również między węzłami.",
     flow: "Przepływ danych",
     perspective:
-      "RX = pobieranie, TX = wysyłanie. Dla węzłów z perspektywy węzła, dla portów GE z perspektywy przełącznika. Interwał pomiaru {{ms}} ms · historia z 60 s.",
+      "RX = pobieranie, TX = wysyłanie. Dla węzłów z perspektywy węzła, dla portów GE z perspektywy przełącznika.",
     counters:
       "Z perspektywy przełącznika · Liczniki całkowite dla portu. Błędy CRC są zawarte w błędach RX. Odrzucenia są liczone osobno.",
     learned:
@@ -54,10 +102,16 @@ const translations = {
     qosUnsupported: "Limity QoS nie są jeszcze obsługiwane.",
     qosUnavailable: "Dane QoS niedostępne.",
     qosPending: "Test QoS trwa ({{seconds}}s).",
-    qosHint:
-      "0 oznacza bez limitu. Wartości są w krokach 8 kbit/s. Priorytet 7 jest najwyższy.",
+    unlimited: "Bez limitu",
+    qosHint: "Priorytet 7 jest najwyższy.",
   },
   hardware: {
+    portSettings: "Porty / VLAN",
+    linkSpeed: "Prędkość łącza",
+    autoSpeed: "Automatyczna",
+    speedMismatch:
+      "W trybie LACP porty GE0 i GE1 muszą mieć tę samą prędkość łącza.",
+    speedNote: "Niepotwierdzone zmiany zostaną cofnięte po 120 sekundach.",
     console: "Konsola",
     switch: "Przełącznik",
     serial: "Konsola szeregowa",
@@ -91,7 +145,7 @@ const translations = {
     independent: "Niezależne",
     activeBackup: "Active-backup",
     bondWarning:
-      "Użyj tego samego profilu na obu portach GE. Dopasuj partnera LACP dla 802.3ad. Przy powrocie do trybu niezależnego odłącz drugi przewód, aby uniknąć pętli. GE0 jest główny; nieudany test wycofa się po 120 sekundach.",
+      "Użyj tego samego profilu VLAN na obu portach GE. Dopasuj partnera LACP dla 802.3ad. Przy powrocie do trybu niezależnego odłącz drugi przewód, aby uniknąć pętli. GE0 jest główny w trybie active-backup. Niepotwierdzony test wycofa się po 120 sekundach.",
     bondMismatch: "GE0 i GE1 muszą mieć identyczne profile VLAN.",
     off: "Nieaktywne",
     on: "Aktywne",
@@ -124,7 +178,6 @@ const translations = {
     nodes: "Węzły",
     usb: "USB",
     firmwareUpgrade: "Aktualizacja oprogramowania",
-    flashNode: "Flashowanie węzła",
     about: "O programie",
   },
   userNav: {
@@ -151,23 +204,14 @@ const translations = {
     fanControl: "Sterowanie wentylatorami",
     networkInterfaces: "Interfejsy sieciowe",
     resetNetworkButton: "Resetuj sieć",
-    bmc: "BMC",
-    rebootButton: "Uruchom ponownie",
-    reloadDaemonButton: "Przeładuj demona",
-    rebootModalTitle: "Czy chcesz ponownie uruchomić?",
-    rebootModalDescription:
-      "Pamiętaj, że węzły stracą zasilanie do czasu ponownego uruchomienia.",
     backupSuccess: "Kopia zapasowa została pomyślnie pobrana.",
     backupFailed: "Nie udało się utworzyć kopii zapasowej.",
     resetNetworkSuccess: "Reset sieci powiódł się.",
     resetNetworkFailed: "Reset sieci nie powiódł się.",
-    rebootSuccess: "BMC jest ponownie uruchamiany...",
-    rebootFailed: "Nie udało się ponownie uruchomić BMC",
-    reloadDaemonSuccess: "Demon BMC jest przeładowywany...",
-    reloadDaemonFailed: "Nie udało się przeładować demona BMC",
   },
   nodes: {
-    header: "Kontroluj zasilanie podłączonych węzłów",
+    powerUnknown: "Węzeł {{nodeId}} · Stan zasilania nieznany",
+    header: "Zarządzaj podłączonymi węzłami",
     restartButton: "Uruchom ponownie",
     editButton: "Edytuj",
     saveButton: "Zapisz",
@@ -177,8 +221,8 @@ const translations = {
     nodeName: "Nazwa węzła",
     moduleName: "Nazwa modułu",
     powerManagement: "Zarządzanie zasilaniem",
-    nodeOn: "Węzeł {{nodeId}} został włączony.",
-    nodeOff: "Węzeł {{nodeId}} został wyłączony.",
+    nodeOn: "Wysłano polecenie włączenia węzła {{nodeId}}.",
+    nodeOff: "Wysłano polecenie wyłączenia węzła {{nodeId}}.",
     nodeRestarted: "Węzeł {{nodeId}} został ponownie uruchomiony.",
     pmError: "Błąd podczas zmiany stanu węzła.",
     persistSuccess: "Informacje o węzłach zostały zapisane.",
@@ -242,15 +286,17 @@ const translations = {
       "<0>Aby sfinalizować aktualizację, wymagany jest restart systemu.</0><1>Czy chcesz teraz przejść do restartu?</1><2>Węzły tymczasowo stracą zasilanie do czasu zakończenia procesu restartu.</2>",
   },
   flashNode: {
-    header: "Zainstaluj obraz systemu operacyjnego na wybranym węźle",
-    nodeSelect: "Wybrany węzeł:",
+    title: "Flashowanie węzła",
+    targetTitle: "Flashowanie węzła {{nodeId}}",
+    description: "Wybierz lokalny plik obrazu lub wpisz jego adres URL.",
     fileInput: "Plik (zdalnie lub lokalnie):",
     shaInput: "SHA-256 (opcjonalnie):",
     skipCrc: "Pomiń CRC",
     submitButton: "Zainstaluj system",
     ariaProgress: "Postęp flashowania",
     flashModalTitle: "Zainstalować obraz systemu?",
-    flashModalDescription: "Masz zamiar nadpisać nowy obraz na wybranym węźle.",
+    flashModalDescription:
+      "Zainstalowanie tego obrazu nadpisze istniejący system na węźle {{nodeId}}.",
     uploading: "Przesyłanie obrazu do węzła {{nodeId}}...",
     flashing: "Flashowanie obrazu do węzła {{nodeId}}...",
     flashingCrc: "Sprawdzanie CRC i flashowanie obrazu do węzła {{nodeId}}...",
@@ -259,6 +305,11 @@ const translations = {
     successMessage: "Obraz został pomyślnie sflashowany na węźle",
   },
   about: {
+    bootMode: "Tryb rozruchu",
+    trial: "Tymczasowy rozruch testowy",
+    production: "Tryb produkcyjny",
+    safe: "Tryb awaryjny",
+    unknownBoot: "Nieznany",
     boardModel: "Model płyty",
     hostname: "Nazwa hosta",
     daemonVersion: "Wersja demona",

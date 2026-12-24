@@ -1,4 +1,4 @@
-import { createLazyFileRoute } from "@tanstack/react-router";
+import { createLazyFileRoute, Navigate } from "@tanstack/react-router";
 import { InfoIcon } from "lucide-react";
 import { type FormEvent, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -22,6 +22,7 @@ import {
 import { useToast } from "@/hooks/use-toast";
 import { useUSBNode1Query, useUSBTabData } from "@/lib/api/get";
 import { useUSBModeMutation, useUSBNode1Mutation } from "@/lib/api/set";
+import { usePermissions } from "@/lib/api/users";
 import { parseNodeNumber } from "@/lib/node-id";
 
 export const Route = createLazyFileRoute("/_tabLayout/usb")({
@@ -49,6 +50,16 @@ const nodeOptions: SelectOption[] = [
 ];
 
 function USB() {
+  const permissions = usePermissions();
+  if (permissions.pending) return null;
+  return permissions.node_firmware ? (
+    <USBContent />
+  ) : (
+    <Navigate to="/info" replace />
+  );
+}
+
+function USBContent() {
   const { t } = useTranslation();
   const { toast } = useToast();
   const { data } = useUSBTabData();

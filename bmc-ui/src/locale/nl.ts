@@ -1,6 +1,56 @@
 import { type OptionalTranslations } from "@/locale/en";
 
 const translations = {
+  settings: {
+    title: "Instellingen",
+    system: "Systeem",
+    users: "Gebruikers",
+    usersLoading: "Gebruikers laden…",
+    usersForbidden:
+      "Dit account heeft geen toestemming om gebruikers te beheren.",
+    permissions: "Rechten",
+    manageUsers: "Gebruikers beheren",
+    manageUsersHelp:
+      "Alleen root en turing kunnen rechten toekennen. Beheerders kunnen alleen gewone accounts met hoogstens hun eigen rechten bewerken. De rechten gelden voor de webinterface en de BMC-API.",
+    usersUnavailable: "De BMC-gebruikers konden niet worden geladen.",
+    addUser: "Gebruiker toevoegen",
+    usersTitle: "Gebruikers (Web & SSH)",
+    node_firmware: "Nodefirmware",
+    node_power: "Nodevoeding",
+    node_terminal: "Nodeterminal",
+    network: "Netwerk",
+    node_firmwareHelp:
+      "Node-images flashen en USB omschakelen. Flashen herstart de node.",
+    node_powerHelp:
+      "Nodes in- en uitschakelen of herstarten. Ook de BMC mag opnieuw starten.",
+    node_terminalHelp: "De seriële console lezen en bedienen.",
+    networkHelp:
+      "Switch, VLAN’s en QoS wijzigen of het netwerk resetten. Meetwaarden zijn altijd zichtbaar.",
+    sshOnly: "Alleen SSH",
+    sshKeyCount: "Beheerde SSH-sleutels ({{total}})",
+    password: "Wachtwoord",
+    sshKeys: "Openbare SSH-sleutels",
+    deleteUser: "Gebruiker verwijderen",
+    deleteDescription: "{{username}} en de bijbehorende thuismap verwijderen?",
+    keysDescription:
+      "Plak één openbare OpenSSH-sleutel per regel, maximaal 16.",
+    passwordDescription:
+      "Gebruik minimaal 12 tekens. Wijzigen van het wachtwoord beëindigt de websessies van het account.",
+    newPassword: "Nieuw wachtwoord",
+    keyRequired:
+      "Voeg minimaal één openbare SSH-sleutel toe voor toegang via alleen SSH.",
+    save: "Opslaan",
+    saved: "Gebruikerswijzigingen opgeslagen.",
+    rebootButton: "Herstarten",
+    reloadDaemonButton: "Daemon herladen",
+    rebootModalTitle: "Wilt u opnieuw opstarten?",
+    rebootModalDescription:
+      "Houd er rekening mee dat de nodes de stroom verliezen totdat het systeem is opgestart.",
+    rebootSuccess: "De BMC wordt opnieuw opgestart...",
+    rebootFailed: "BMC opnieuw opstarten mislukt",
+    reloadDaemonSuccess: "De BMC-daemon wordt opnieuw geladen...",
+    reloadDaemonFailed: "BMC-daemon herladen mislukt",
+  },
   metrics: {
     traffic: "Dataverkeer",
     errors: "Fouten en drops",
@@ -29,7 +79,7 @@ const translations = {
       "Lijndikte toont download + upload per poort. De switch telt inkomend verkeer van alle poorten op, ook tussen nodes.",
     flow: "Gegevensstroom",
     perspective:
-      "RX = download, TX = upload. Vanuit de node voor nodes en vanuit de switch voor GE-poorten. Meetinterval {{ms}} ms · 60 s geschiedenis.",
+      "RX = download, TX = upload. Vanuit de node voor nodes en vanuit de switch voor GE-poorten.",
     counters:
       "Vanuit de switch · Totale tellers per poort. CRC-fouten zijn opgenomen in RX-fouten. Drops worden apart geteld.",
     learned:
@@ -53,10 +103,16 @@ const translations = {
     qosUnsupported: "QoS-poortlimieten worden nog niet ondersteund.",
     qosUnavailable: "QoS-gegevens niet beschikbaar.",
     qosPending: "QoS-test loopt ({{seconds}}s).",
-    qosHint:
-      "0 betekent onbeperkt. Waarden gebruiken stappen van 8 kbit/s. Prioriteit 7 is het hoogst.",
+    unlimited: "Onbeperkt",
+    qosHint: "Prioriteit 7 is het hoogst.",
   },
   hardware: {
+    portSettings: "Poorten / VLAN's",
+    linkSpeed: "Linksnelheid",
+    autoSpeed: "Automatisch",
+    speedMismatch:
+      "Voor LACP moeten GE0 en GE1 dezelfde linksnelheid gebruiken.",
+    speedNote: "Na 120 seconden worden onbevestigde wijzigingen teruggedraaid.",
     console: "Console",
     switch: "Switch",
     serial: "Seriële console",
@@ -90,7 +146,7 @@ const translations = {
     independent: "Onafhankelijk",
     activeBackup: "Active-backup",
     bondWarning:
-      "Gebruik hetzelfde profiel op beide GE-poorten. Stel de LACP-peer af voor 802.3ad. Koppel de tweede kabel los bij terugkeer naar onafhankelijk om lussen te voorkomen. GE0 is primair; een mislukte test wordt na 120 seconden teruggedraaid.",
+      "Gebruik hetzelfde VLAN-profiel op beide GE-poorten. Stel de LACP-peer af voor 802.3ad. Koppel de tweede kabel los bij terugkeer naar onafhankelijk om lussen te voorkomen. GE0 is primair in active-backupmodus. Een onbevestigde test wordt na 120 seconden teruggedraaid.",
     bondMismatch: "GE0 en GE1 moeten identieke VLAN-profielen hebben.",
     off: "Down",
     on: "Up",
@@ -123,7 +179,6 @@ const translations = {
     nodes: "Nodes",
     usb: "USB",
     firmwareUpgrade: "Firmware-upgrade",
-    flashNode: "Flash-node",
     about: "Over",
   },
   userNav: {
@@ -150,23 +205,14 @@ const translations = {
     fanControl: "Ventilatorregeling",
     networkInterfaces: "Netwerkinterfaces",
     resetNetworkButton: "Netwerk resetten",
-    bmc: "BMC",
-    rebootButton: "Herstarten",
-    reloadDaemonButton: "Daemon herladen",
-    rebootModalTitle: "Wilt u opnieuw opstarten?",
-    rebootModalDescription:
-      "Houd er rekening mee dat de nodes de stroom verliezen totdat het systeem is opgestart.",
     backupSuccess: "Back-upbestand succesvol gedownload.",
     backupFailed: "Back-up van gebruikersgegevens mislukt.",
     resetNetworkSuccess: "Netwerk succesvol gereset.",
     resetNetworkFailed: "Netwerk resetten mislukt.",
-    rebootSuccess: "De BMC wordt opnieuw opgestart...",
-    rebootFailed: "BMC opnieuw opstarten mislukt",
-    reloadDaemonSuccess: "De BMC-daemon wordt opnieuw geladen...",
-    reloadDaemonFailed: "BMC-daemon herladen mislukt",
   },
   nodes: {
-    header: "Stroomtoevoer van aangesloten nodes regelen",
+    powerUnknown: "Node {{nodeId}} · Voeding onbekend",
+    header: "Aangesloten nodes beheren",
     restartButton: "Herstarten",
     editButton: "Bewerken",
     saveButton: "Opslaan",
@@ -176,8 +222,8 @@ const translations = {
     nodeName: "Nodenaam",
     moduleName: "Modulenaam",
     powerManagement: "Stroombeheer",
-    nodeOn: "Node {{nodeId}} is ingeschakeld.",
-    nodeOff: "Node {{nodeId}} is uitgeschakeld.",
+    nodeOn: "Opdracht om node {{nodeId}} in te schakelen verzonden.",
+    nodeOff: "Opdracht om node {{nodeId}} uit te schakelen verzonden.",
     nodeRestarted: "Node {{nodeId}} is opnieuw gestart.",
     pmError: "Fout bij het wijzigen van de nodestatus.",
     persistSuccess: "Node-informatie opgeslagen.",
@@ -241,8 +287,9 @@ const translations = {
       "<0>Om de upgrade af te ronden, is een herstart van het systeem nodig.</0><1>Wilt u nu doorgaan met de herstart?</1><2>De nodes verliezen tijdelijk de stroom totdat het herstartsproces is voltooid.</2>",
   },
   flashNode: {
-    header: "Installeer een besturingssysteemimage op een geselecteerde node",
-    nodeSelect: "Geselecteerde node:",
+    title: "Node flashen",
+    targetTitle: "Node {{nodeId}} flashen",
+    description: "Kies een lokaal imagebestand of voer de URL ervan in.",
     fileInput: "Bestand (extern of lokaal):",
     shaInput: "SHA-256 (optioneel):",
     skipCrc: "CRC overslaan",
@@ -250,7 +297,7 @@ const translations = {
     ariaProgress: "Voortgang flashen",
     flashModalTitle: "Besturingssysteemimage installeren",
     flashModalDescription:
-      "U staat op het punt een nieuw image naar de geselecteerde node te schrijven.",
+      "Als u dit image installeert, wordt het bestaande systeem op node {{nodeId}} overschreven.",
     uploading: "Image overbrengen naar node {{nodeId}}...",
     flashing: "Image flashen naar node {{nodeId}}...",
     flashingCrc: "CRC controleren en image flashen naar node {{nodeId}}...",
@@ -259,6 +306,11 @@ const translations = {
     successMessage: "Image succesvol geflasht naar de node",
   },
   about: {
+    bootMode: "Opstartmodus",
+    trial: "Tijdelijke teststart",
+    production: "Productie",
+    safe: "Veilige modus",
+    unknownBoot: "Onbekend",
     boardModel: "Boardmodel",
     hostname: "Hostnaam",
     daemonVersion: "Daemonversie",

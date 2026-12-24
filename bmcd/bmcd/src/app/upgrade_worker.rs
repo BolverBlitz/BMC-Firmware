@@ -14,16 +14,16 @@
 use crate::app::bmc_application::BmcApplication;
 use crate::hal::{NodeId, UsbRoute};
 use crate::streaming_data_service::data_transfer::DataTransfer;
-use crate::utils::WriteMonitor;
 use crate::utils::transfer_source::sanitize_upgrade_filename;
+use crate::utils::WriteMonitor;
 use anyhow::bail;
 use crc::{Crc, CRC_64_REDIS};
 use humansize::{format_size, DECIMAL};
 use std::io::{Error, ErrorKind};
-use std::path::PathBuf;
+use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
 use std::process::Command;
 use std::sync::Arc;
-use tokio::fs::OpenOptions;
 use tokio::io::AsyncReadExt;
 use tokio::io::AsyncSeekExt;
 use tokio::io::BufStream;
@@ -36,7 +36,6 @@ use tokio::{
 };
 use tokio_util::sync::CancellationToken;
 
-const TMP_UPGRADE_DIR: &str = "/tmp/os_upgrade";
 const BLOCK_WRITE_SIZE: usize = BLOCK_READ_SIZE; // 512Kib
 const BLOCK_READ_SIZE: usize = 524288; // 512Kib
 
@@ -73,7 +72,7 @@ impl UpgradeWorker {
         bmc: Arc<BmcApplication>,
         node: NodeId,
     ) -> anyhow::Result<()> {
-        let was_on = bmc.get_node_power(node).await.unwrap_or(false);
+        let was_on = bmc.power_before_flash(node).await.unwrap_or(false);
         let device = bmc.node_in_flash(node, UsbRoute::Bmc).await?;
 
         let result = async move {
@@ -171,33 +170,42 @@ impl UpgradeWorker {
         Ok(())
     }
 
-    pub async fn os_update(mut self) -> anyhow::Result<()> {
+    pub async fn os_update(self) -> anyhow::Result<()> {
+        self.os_update_in(Path::new("/tmp"), Command::new("osupdate"))
+            .await
+    }
+
+    async fn os_update_in(mut self, root: &Path, mut updater: Command) -> anyhow::Result<()> {
         let file_name = sanitize_upgrade_filename(self.data_transfer.file_name()?)?;
         let source = self.data_transfer.reader().await?;
         tracing::info!("start firmware upgrade {}", file_name.display());
 
-        let mut os_update_img = PathBuf::from(TMP_UPGRADE_DIR);
-        os_update_img.push(&file_name);
-
-        tokio::fs::create_dir_all(TMP_UPGRADE_DIR).await?;
-
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .open(&os_update_img)
-            .await?;
-
+        // A cancelled worker can still be unwinding when the next upload starts.
+        // Each transfer owns its directory, including on early return or task drop.
+        let staging = tempfile::Builder::new()
+            .prefix("os_upgrade-")
+            .permissions(std::fs::Permissions::from_mode(0o700))
+            .tempdir_in(root)?;
+        let file = fs::File::create_new(staging.path().join(&file_name)).await?;
         let crc = Crc::<u64>::new(&CRC_64_REDIS);
-        let mut writer = WriteMonitor::new(&mut file, &mut self.written_sender, &crc);
-        copy_or_cancel(source, &mut writer, &self.cancel).await?;
+        let mut writer = WriteMonitor::new(file, &mut self.written_sender, &crc);
+        if let Err(err) = copy_or_cancel(source, &mut writer, &self.cancel).await {
+            if err.kind() == ErrorKind::StorageFull {
+                bail!(
+                    "Not enough free space in {} on the BMC to stage the firmware: {err}",
+                    root.display()
+                );
+            }
+            return Err(err.into());
+        }
+        drop(writer);
+        if self.cancel.is_cancelled() {
+            return Err(Error::from(ErrorKind::Interrupted).into());
+        }
 
-        let result = spawn_blocking(move || Command::new("osupdate").arg(&os_update_img).status())
-            .await?;
-
-        tokio::fs::remove_dir_all(TMP_UPGRADE_DIR).await?;
-
-        let success = result?;
+        // Keep the image alive until the child exits even if our task is aborted.
+        let success =
+            spawn_blocking(move || updater.arg(staging.path().join(file_name)).status()).await??;
         if !success.success() {
             bail!("failed firmware upgrade ({})", success);
         }
@@ -245,8 +253,78 @@ async fn flush_file_caches() -> io::Result<()> {
 mod test {
 
     use super::*;
+    use crate::streaming_data_service::data_transfer::UploadFrame;
     use rand::RngCore;
     use tokio::io::BufWriter;
+
+    #[tokio::test]
+    async fn interrupted_firmware_upload_releases_space_before_retry() {
+        let root = tempfile::tempdir().unwrap();
+        let (progress, mut observed) = watch::channel(0);
+        let mut transfer = DataTransfer::remote("old.tpu".into(), 8192, 2, None);
+        let sender = transfer.sender_half().unwrap();
+        let cancel = CancellationToken::new();
+        let worker = UpgradeWorker::new(false, transfer, cancel.clone(), progress);
+        let path = root.path().to_owned();
+        let task =
+            tokio::spawn(async move { worker.os_update_in(&path, Command::new("false")).await });
+        sender
+            .send(UploadFrame::Data(vec![1; 4096].into()))
+            .await
+            .unwrap();
+        observed.changed().await.unwrap();
+        assert_eq!(*observed.borrow(), 4096);
+        cancel.cancel();
+        let err = task.await.unwrap().unwrap_err();
+        assert_eq!(
+            err.downcast_ref::<Error>().unwrap().kind(),
+            ErrorKind::Interrupted
+        );
+        assert_eq!(root.path().read_dir().unwrap().count(), 0);
+
+        let mut transfer = DataTransfer::remote("new.tpu".into(), 4, 2, None);
+        let sender = transfer.sender_half().unwrap();
+        sender.send(UploadFrame::Data("data".into())).await.unwrap();
+        sender.send(UploadFrame::Complete).await.unwrap();
+        let worker = UpgradeWorker::new(
+            false,
+            transfer,
+            CancellationToken::new(),
+            watch::channel(0).0,
+        );
+        let mut updater = Command::new("test");
+        updater.arg("-s");
+        worker.os_update_in(root.path(), updater).await.unwrap();
+        assert_eq!(root.path().read_dir().unwrap().count(), 0);
+    }
+
+    #[tokio::test]
+    async fn disconnected_firmware_upload_only_removes_its_own_files() {
+        let root = tempfile::tempdir().unwrap();
+        let other = root.path().join("os_upgrade-other");
+        std::fs::create_dir(&other).unwrap();
+        std::fs::write(other.join("image.tpu"), b"keep").unwrap();
+        let mut transfer = DataTransfer::remote("image.tpu".into(), 8, 2, None);
+        let sender = transfer.sender_half().unwrap();
+        sender.send(UploadFrame::Data("part".into())).await.unwrap();
+        drop(sender);
+        let worker = UpgradeWorker::new(
+            false,
+            transfer,
+            CancellationToken::new(),
+            watch::channel(0).0,
+        );
+        let err = worker
+            .os_update_in(root.path(), Command::new("false"))
+            .await
+            .unwrap_err();
+        assert_eq!(
+            err.downcast_ref::<Error>().unwrap().kind(),
+            ErrorKind::UnexpectedEof
+        );
+        assert_eq!(root.path().read_dir().unwrap().count(), 1);
+        assert_eq!(std::fs::read(other.join("image.tpu")).unwrap(), b"keep");
+    }
 
     fn random_array<const SIZE: usize>() -> Vec<u8> {
         let mut array = vec![0; SIZE];

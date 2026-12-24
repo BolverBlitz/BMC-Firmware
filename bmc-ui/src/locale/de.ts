@@ -1,6 +1,57 @@
 import { type OptionalTranslations } from "@/locale/en";
 
 const translations = {
+  settings: {
+    title: "Einstellungen",
+    system: "System",
+    users: "Nutzer",
+    usersLoading: "Nutzer werden geladen …",
+    usersForbidden:
+      "Für dieses Konto ist die Nutzerverwaltung nicht freigeschaltet.",
+    permissions: "Berechtigungen",
+    manageUsers: "Nutzer verwalten",
+    manageUsersHelp:
+      "Nur root und turing dürfen Rechte vergeben. Nutzerverwalter dürfen nur normale Konten mit höchstens den eigenen Rechten bearbeiten. Die Rechte gelten für die Weboberfläche und die BMC-API.",
+    usersUnavailable: "Die BMC-Nutzer konnten nicht geladen werden.",
+    addUser: "Nutzer hinzufügen",
+    usersTitle: "Nutzer (Web & SSH)",
+    node_firmware: "Node Firmware",
+    node_power: "Node Power",
+    node_terminal: "Node Terminal",
+    network: "Netzwerk",
+    node_firmwareHelp:
+      "Node-Images schreiben und USB umschalten. Beim Flashen startet der Node neu.",
+    node_powerHelp:
+      "Nodes schalten und neu starten. Auch der BMC-Neustart ist erlaubt.",
+    node_terminalHelp: "Serielle Konsole lesen und bedienen.",
+    networkHelp:
+      "Switch, VLANs und QoS ändern oder das Netzwerk zurücksetzen. Messwerte sind immer sichtbar.",
+    sshOnly: "Nur SSH",
+    sshKeyCount: "Verwaltete SSH-Schlüssel ({{total}})",
+    password: "Passwort",
+    sshKeys: "Öffentliche SSH-Schlüssel",
+    deleteUser: "Nutzer löschen",
+    deleteDescription:
+      "{{username}} und das zugehörige Home-Verzeichnis löschen?",
+    keysDescription:
+      "Pro Zeile einen öffentlichen OpenSSH-Schlüssel einfügen, maximal 16.",
+    passwordDescription:
+      "Das Passwort muss mindestens 12 Zeichen lang sein. Eine Änderung beendet die Websitzungen des Kontos.",
+    newPassword: "Neues Passwort",
+    keyRequired:
+      "Für reinen SSH-Zugriff ist mindestens ein öffentlicher SSH-Schlüssel erforderlich.",
+    save: "Speichern",
+    saved: "Nutzeränderungen gespeichert.",
+    rebootButton: "Neustarten",
+    reloadDaemonButton: "Daemon neu laden",
+    rebootModalTitle: "Möchten Sie neu starten?",
+    rebootModalDescription:
+      "Beachten Sie, dass die Knoten bis zum Neustart keine Stromversorgung haben.",
+    rebootSuccess: "Das BMC wird neu gestartet...",
+    rebootFailed: "Neustart des BMC fehlgeschlagen",
+    reloadDaemonSuccess: "Der BMC-Daemon wird neu geladen...",
+    reloadDaemonFailed: "Neuladen des BMC-Daemons fehlgeschlagen",
+  },
   metrics: {
     traffic: "Datenverkehr",
     errors: "Fehler & Drops",
@@ -29,7 +80,7 @@ const translations = {
       "Download + Upload unter 64 kbit/s werden grau angezeigt. Der Switch summiert alle Port-Eingänge, auch bei Transfers zwischen Nodes.",
     flow: "Datenfluss",
     perspective:
-      "RX = Download, TX = Upload. Nodes aus Node-Sicht, GE-Ports aus Switch-Sicht. Messintervall {{ms}} ms · 60 s Verlauf.",
+      "RX = Download, TX = Upload. Nodes aus Node-Sicht, GE-Ports aus Switch-Sicht.",
     counters:
       "Aus Switch-Sicht · Gesamtzähler pro Port. CRC-Fehler sind in den RX-Fehlern enthalten. Drops werden separat gezählt.",
     learned:
@@ -54,10 +105,18 @@ const translations = {
       "QoS-Portlimits werden von dieser Firmware noch nicht unterstützt.",
     qosUnavailable: "QoS-Daten sind nicht verfügbar.",
     qosPending: "QoS-Test läuft noch ({{seconds}} s).",
+    unlimited: "Unbegrenzt",
     qosHint:
-      "0 bedeutet unbegrenzt. Schrittweite 0,008 Mbit/s. Senden und Empfangen gelten aus Sicht des angeschlossenen Geräts. Bei Auslastung hat 7 Vorrang vor 0. Ohne Bestätigung werden Änderungen nach 120 Sekunden zurückgesetzt.",
+      "Bei Auslastung hat 7 Vorrang vor 0. Ohne Bestätigung werden Änderungen nach 120 Sekunden zurückgesetzt.",
   },
   hardware: {
+    portSettings: "Ports / VLANs",
+    linkSpeed: "Link-Speed",
+    autoSpeed: "Automatisch",
+    speedMismatch:
+      "Für LACP müssen GE0 und GE1 dieselbe Link-Geschwindigkeit verwenden.",
+    speedNote:
+      "Ohne Bestätigung werden die Änderungen nach 120 Sekunden zurückgesetzt.",
     console: "Konsole",
     switch: "Switch",
     serial: "Serielle Konsole",
@@ -92,7 +151,7 @@ const translations = {
     independent: "Standalone",
     activeBackup: "Active-Backup",
     bondWarning:
-      "Beide GE-Ports müssen dasselbe Profil verwenden. Für 802.3ad den LACP-Partner passend konfigurieren. Beim Wechsel zu Standalone das zweite Kabel trennen, um Schleifen zu vermeiden. Bei Active-Backup hat GE0 Vorrang. Ohne Bestätigung läuft der Test nach 120 Sekunden ab.",
+      "Beide GE-Ports müssen dasselbe VLAN-Profil verwenden. Für 802.3ad den LACP-Partner passend konfigurieren. Beim Wechsel zu Standalone das zweite Kabel trennen, um Schleifen zu vermeiden. Bei Active-Backup hat GE0 Vorrang. Ohne Bestätigung läuft der Test nach 120 Sekunden ab.",
     bondMismatch:
       "GE0 und GE1 müssen im Bonding identische VLAN-Profile haben.",
     off: "Kein Link",
@@ -126,7 +185,6 @@ const translations = {
     nodes: "Knoten",
     usb: "USB",
     firmwareUpgrade: "Firmware-Upgrade",
-    flashNode: "Knoten flashen",
     about: "Über",
   },
   userNav: {
@@ -154,23 +212,14 @@ const translations = {
     fanControl: "Lüftersteuerung",
     networkInterfaces: "Netzwerkschnittstellen",
     resetNetworkButton: "Netzwerk zurücksetzen",
-    bmc: "BMC",
-    rebootButton: "Neustarten",
-    reloadDaemonButton: "Daemon neu laden",
-    rebootModalTitle: "Möchten Sie neu starten?",
-    rebootModalDescription:
-      "Beachten Sie, dass die Knoten bis zum Neustart keine Stromversorgung haben.",
     backupSuccess: "Sicherungsdatei erfolgreich heruntergeladen.",
     backupFailed: "Sicherung der Benutzerdaten fehlgeschlagen.",
     resetNetworkSuccess: "Netzwerk erfolgreich zurückgesetzt.",
     resetNetworkFailed: "Netzwerk-Reset fehlgeschlagen.",
-    rebootSuccess: "Das BMC wird neu gestartet...",
-    rebootFailed: "Neustart des BMC fehlgeschlagen",
-    reloadDaemonSuccess: "Der BMC-Daemon wird neu geladen...",
-    reloadDaemonFailed: "Neuladen des BMC-Daemons fehlgeschlagen",
   },
   nodes: {
-    header: "Stromversorgung der verbundenen Knoten steuern",
+    powerUnknown: "Knoten {{nodeId}} · Stromstatus unbekannt",
+    header: "Verbundene Knoten verwalten",
     restartButton: "Neu starten",
     editButton: "Bearbeiten",
     saveButton: "Speichern",
@@ -180,8 +229,8 @@ const translations = {
     nodeName: "Knotenname",
     moduleName: "Modulname",
     powerManagement: "Stromverwaltung",
-    nodeOn: "Knoten {{nodeId}} wurde eingeschaltet.",
-    nodeOff: "Knoten {{nodeId}} wurde ausgeschaltet.",
+    nodeOn: "Einschaltbefehl für Knoten {{nodeId}} gesendet.",
+    nodeOff: "Ausschaltbefehl für Knoten {{nodeId}} gesendet.",
     nodeRestarted: "Knoten {{nodeId}} wurde neu gestartet.",
     pmError: "Fehler beim Ändern des Knotenstatus.",
     persistSuccess: "Knoteninformationen gespeichert.",
@@ -247,9 +296,10 @@ const translations = {
       "<0>Um die Aktualisierung abzuschließen, ist ein Systemneustart erforderlich.</0><1>Möchten Sie jetzt mit dem Neustart fortfahren?</1><2>Die Knoten verlieren vorübergehend die Stromversorgung, bis der Neustart abgeschlossen ist.</2>",
   },
   flashNode: {
-    header:
-      "Installieren Sie ein Betriebssystemabbild auf einem ausgewählten Knoten",
-    nodeSelect: "Ausgewählter Knoten:",
+    title: "Knoten flashen",
+    targetTitle: "Knoten {{nodeId}} flashen",
+    description:
+      "Wählen Sie eine lokale Abbilddatei oder geben Sie ihre URL ein.",
     fileInput: "Datei (Remote oder lokal):",
     shaInput: "SHA-256 (optional):",
     skipCrc: "CRC überspringen",
@@ -257,7 +307,7 @@ const translations = {
     ariaProgress: "Fortschritt beim Flashen",
     flashModalTitle: "Betriebssystemabbild installieren",
     flashModalDescription:
-      "Sie sind dabei, ein neues Image auf den ausgewählten Knoten zu überschreiben.",
+      "Bei der Installation dieses Abbilds wird das vorhandene System auf Knoten {{nodeId}} überschrieben.",
     uploading: "Übertrage Image auf Knoten {{nodeId}}...",
     flashing: "Flashe Image auf Knoten {{nodeId}}...",
     flashingCrc: "Prüfe CRC und flashe Image auf Knoten {{nodeId}}...",
@@ -267,6 +317,11 @@ const translations = {
     successMessage: "Image erfolgreich auf den Knoten geflasht",
   },
   about: {
+    bootMode: "Startmodus",
+    trial: "Temporärer Teststart",
+    production: "Produktivbetrieb",
+    safe: "Abgesicherter Modus",
+    unknownBoot: "Unbekannt",
     boardModel: "Board-Modell",
     hostname: "Hostname",
     daemonVersion: "Daemon-Version",

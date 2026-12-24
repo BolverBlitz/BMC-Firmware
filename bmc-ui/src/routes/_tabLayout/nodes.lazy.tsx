@@ -4,6 +4,7 @@ import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import ConfirmationModal from "@/components/ConfirmationModal";
+import FlashNodeDialog from "@/components/FlashNodeDialog";
 import NodesSkeleton from "@/components/skeletons/nodes";
 import TabView from "@/components/TabView";
 import { Button } from "@/components/ui/button";
@@ -11,12 +12,17 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { useToast } from "@/hooks/use-toast";
-import { type NodeInfoResponse, useNodesTabData } from "@/lib/api/get";
+import {
+  type NodeInfoResponse,
+  useNodesTabData,
+  usePowerTabData,
+} from "@/lib/api/get";
 import {
   usePowerNodeMutation,
   useResetNodeMutation,
   useSetNodeInfoMutation,
 } from "@/lib/api/set";
+import { usePermissions } from "@/lib/api/users";
 
 export const Route = createLazyFileRoute("/_tabLayout/nodes")({
   component: NodesTab,
@@ -56,14 +62,15 @@ function SkipConfirmationCheckbox({
 const NodeRow = (
   props: NodeInfoResponse & {
     nodeId: number;
+    powerOn: boolean | null;
+    permissions: ReturnType<typeof usePermissions>;
     editMode: boolean;
   }
 ) => {
   const { t } = useTranslation();
   const { toast } = useToast();
-  const [powerOn, setPowerOn] = useState(props.power_on_time !== null);
-  const [showPowerDialog, setShowPowerDialog] = useState(false);
-  const [showResetDialog, setShowResetDialog] = useState(false);
+  const { permissions, powerOn } = props;
+  const [dialog, setDialog] = useState<"on" | "off" | "reset" | null>(null);
   const [skipConfirmation, setSkipConfirmation] = useState(
     localStorage.getItem(POWER_CONFIRMATION_KEY) === "true"
   );
@@ -73,29 +80,37 @@ const NodeRow = (
     usePowerNodeMutation();
   const { mutate: mutateResetNode, isPending: isPendingReset } =
     useResetNodeMutation();
+  const canControl =
+    permissions.node_power &&
+    powerOn !== null &&
+    !isPendingPower &&
+    !isPendingReset;
+
+  // A change from another client must not reverse the action being confirmed.
+  if (dialog !== null && (!canControl || powerOn !== (dialog !== "on"))) {
+    setDialog(null);
+  }
 
   const togglePower = () => {
+    if (!canControl) return;
     const turningOn = !powerOn;
+    setDialog(null);
     mutatePowerNode(
       { nodeId: props.nodeId, powerOn: turningOn },
       {
         onSuccess: () => {
-          setPowerOn(turningOn);
           toast({
             title: t("nodes.powerManagement"),
             description: turningOn
               ? t("nodes.nodeOn", { nodeId: props.nodeId })
               : t("nodes.nodeOff", { nodeId: props.nodeId }),
           });
-          setShowPowerDialog(false);
-
           if (tempSkipConfirmation) {
             localStorage.setItem(POWER_CONFIRMATION_KEY, "true");
             setSkipConfirmation(true);
           }
         },
         onError: (e) => {
-          setShowPowerDialog(false);
           toast({
             title: t("nodes.pmError"),
             description: e.message,
@@ -111,7 +126,7 @@ const NodeRow = (
       togglePower();
     } else {
       setTempSkipConfirmation(false); // Reset temporary state
-      setShowPowerDialog(true);
+      setDialog(powerOn ? "off" : "on");
     }
   };
 
@@ -120,12 +135,13 @@ const NodeRow = (
       resetNode();
     } else {
       setTempSkipConfirmation(false); // Reset temporary state
-      setShowResetDialog(true);
+      setDialog("reset");
     }
   };
 
   const resetNode = () => {
-    setShowResetDialog(false);
+    if (!canControl || !powerOn) return;
+    setDialog(null);
     mutateResetNode(props.nodeId - 1, {
       onSuccess: () => {
         toast({
@@ -150,38 +166,43 @@ const NodeRow = (
   };
 
   const handleCloseDialog = () => {
-    setShowPowerDialog(false);
-    setShowResetDialog(false);
+    setDialog(null);
     setTempSkipConfirmation(false);
   };
 
   return (
     <>
       <div className="border-b border-neutral-200 py-4 last:border-none dark:border-neutral-700">
-        <div className="flex flex-col gap-4 md:flex-row">
+        <div className="flex flex-col gap-4 lg:flex-row lg:items-center">
           <div className="flex items-center gap-4">
-            <Switch
-              name={`node-${props.nodeId}-power`}
-              aria-label={t("nodes.ariaNodePowerToggle", {
-                nodeId: props.nodeId,
-              })}
-              disabled={isPendingPower}
-              checked={powerOn}
-              onCheckedChange={handlePowerClick}
-              onIcon={<Power size={16} />}
-              offIcon={<PowerOff size={16} />}
-            />
+            {powerOn === null ? (
+              <span className="text-sm text-neutral-500 dark:text-neutral-400">
+                {t("nodes.powerUnknown", { nodeId: props.nodeId })}
+              </span>
+            ) : (
+              <Switch
+                name={`node-${props.nodeId}-power`}
+                aria-label={t("nodes.ariaNodePowerToggle", {
+                  nodeId: props.nodeId,
+                })}
+                disabled={!canControl}
+                checked={powerOn}
+                onCheckedChange={handlePowerClick}
+                onIcon={<Power size={16} />}
+                offIcon={<PowerOff size={16} />}
+              />
+            )}
             <Button
               type="button"
               variant="destructive"
               onClick={handleResetClick}
-              disabled={props.power_on_time === null || isPendingReset}
+              disabled={!canControl || !powerOn}
               isLoading={isPendingReset}
             >
               {t("nodes.restartButton")}
             </Button>
           </div>
-          <div className="flex flex-1 flex-wrap gap-4">
+          <div className="grid min-w-0 flex-1 grid-cols-2 gap-4 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
             <Input
               type="text"
               name={`node-${props.nodeId}-name`}
@@ -190,7 +211,7 @@ const NodeRow = (
                 props.name ?? t("nodes.node", { nodeId: props.nodeId })
               }
               disabled={!props.editMode}
-              className="flex-1"
+              className="min-w-0"
             />
             <Input
               type="text"
@@ -201,14 +222,17 @@ const NodeRow = (
                 t("nodes.module", { moduleId: props.nodeId })
               }
               disabled={!props.editMode}
-              className="flex-1"
+              className="min-w-0"
             />
           </div>
+          {permissions.node_firmware && (
+            <FlashNodeDialog nodeId={props.nodeId} />
+          )}
         </div>
       </div>
 
       <ConfirmationModal
-        isOpen={showPowerDialog}
+        isOpen={dialog === "on" || dialog === "off"}
         onClose={handleCloseDialog}
         title={t(
           powerOn ? "nodes.powerOffConfirmTitle" : "nodes.powerOnConfirmTitle",
@@ -240,7 +264,7 @@ const NodeRow = (
       />
 
       <ConfirmationModal
-        isOpen={showResetDialog}
+        isOpen={dialog === "reset"}
         onClose={handleCloseDialog}
         title={t("nodes.resetConfirmTitle", { nodeId: props.nodeId })}
         message={
@@ -263,11 +287,13 @@ const NodeRow = (
 };
 
 function NodesTab() {
+  const permissions = usePermissions();
   const { t } = useTranslation();
   const { toast } = useToast();
   const formRef = useRef<HTMLFormElement>(null);
   const [editMode, setEditMode] = useState(false);
   const { data } = useNodesTabData();
+  const power = usePowerTabData();
   const { mutate, isPending } = useSetNodeInfoMutation();
 
   const handleSubmit = (e: React.FormEvent<HTMLFormElement>) => {
@@ -325,11 +351,17 @@ function NodesTab() {
 
   return (
     <TabView title={t("nodes.header")}>
-      <form onSubmit={handleSubmit} ref={formRef}>
+      <form
+        onSubmit={handleSubmit}
+        ref={formRef}
+        aria-label={t("nodes.header")}
+      >
         {data.map((node, index) => (
           <NodeRow
             key={index}
             {...node}
+            powerOn={power.isSuccess ? (power.data[index] ?? null) : null}
+            permissions={permissions}
             nodeId={index + 1}
             editMode={editMode}
           />

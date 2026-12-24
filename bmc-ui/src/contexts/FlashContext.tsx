@@ -100,13 +100,13 @@ export const FlashProvider: React.FC<FlashProviderProps> = ({ children }) => {
     mutateRebootBMC(undefined, {
       onSuccess: () => {
         toast({
-          title: t("info.rebootButton"),
-          description: t("info.rebootSuccess"),
+          title: t("settings.rebootButton"),
+          description: t("settings.rebootSuccess"),
         });
       },
       onError: (error) => {
         toast({
-          title: t("info.rebootFailed"),
+          title: t("settings.rebootFailed"),
           description: error.message,
           variant: "destructive",
         });

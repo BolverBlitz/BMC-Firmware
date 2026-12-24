@@ -1,4 +1,4 @@
-import { useQueryClient } from "@tanstack/react-query";
+import { hashKey, useQueryClient } from "@tanstack/react-query";
 import { createLazyFileRoute } from "@tanstack/react-router";
 import {
   Check,
@@ -17,10 +17,13 @@ import { SwitchQos } from "@/components/SwitchQos";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import {
+  type LinkSpeed,
   type Profile,
+  switchDisconnected,
   type SwitchStatus,
   useSwitchAPI,
 } from "@/lib/api/hardware";
+import { usePermissions } from "@/lib/api/users";
 import { editRows, flatProfile, readRow, type Row } from "@/lib/switch";
 import { cn } from "@/lib/utils";
 
@@ -31,15 +34,26 @@ interface Draft {
   base: Profile;
   enabled: boolean;
   rows: Row[];
+  speeds: LinkSpeed[];
   bond?: Profile["bond"];
 }
 function draftOf(p: Profile): Draft {
-  return { base: p, enabled: p.enabled, rows: editRows(p), bond: p.bond };
+  return {
+    base: p,
+    enabled: p.enabled,
+    rows: editRows(p),
+    speeds: p.speeds ?? p.ports.map(() => null),
+    bond: p.bond,
+  };
+}
+function sameProfile(a: Profile | null, b: Profile | null) {
+  return !!a && !!b && hashKey([a]) === hashKey([b]);
 }
 const field =
   "h-9 w-full min-w-0 rounded-md border border-neutral-300 bg-white px-2.5 text-sm focus:border-lime-500 focus:outline-1 focus:outline-lime-500 disabled:bg-neutral-100 disabled:text-neutral-500 dark:border-neutral-700 dark:bg-neutral-900 dark:disabled:bg-neutral-800";
 function SwitchTab() {
   const { t } = useTranslation();
+  const permissions = usePermissions();
   const client = useQueryClient();
   const views = ["traffic", "errors", "macs", "vlans", "qos"] as const;
   const [selected, select] = useState<(typeof views)[number]>("traffic");
@@ -56,16 +70,26 @@ function SwitchTab() {
       client.invalidateQueries({ queryKey: ["switchMacs"] }),
     ]);
   }
-  async function submit(request: () => Promise<unknown>) {
+  async function submit(
+    request: () => Promise<unknown>,
+    applied: (state: SwitchStatus) => boolean
+  ) {
+    if (!permissions.network) return;
     send(true);
     setError(false);
     try {
       await request();
       setDraft(null);
-    } catch {
-      setError(true);
-    } finally {
       await status.refetch();
+    } catch (reason) {
+      const disconnected = switchDisconnected(reason);
+      if (!disconnected) setError(true);
+      const fresh = await status.refetch();
+      if (disconnected && fresh.isSuccess) {
+        if (applied(fresh.data)) setDraft(null);
+        else setError(true);
+      }
+    } finally {
       send(false);
     }
   }
@@ -79,13 +103,21 @@ function SwitchTab() {
       </div>
     );
   const profile = data.candidate ?? data.current ?? flatProfile();
-  const form = data.busy ? draftOf(profile) : (draft ?? draftOf(profile));
+  const form =
+    data.busy || !permissions.network
+      ? draftOf(profile)
+      : (draft ?? draftOf(profile));
   const stale =
-    !!draft &&
-    !!data.current &&
-    JSON.stringify(data.current) !== JSON.stringify(draft.base);
+    !!draft && !!data.current && !sameProfile(data.current, draft.base);
+  const reconnecting = status.isFetching && status.failureCount > 0;
   const locked =
-    sending || data.busy || !data.editable || stale || status.isError;
+    !permissions.network ||
+    reconnecting ||
+    sending ||
+    data.busy ||
+    !data.editable ||
+    stale ||
+    status.isError;
   const validPorts = form.rows.map(readRow);
   const invalid = form.enabled && validPorts.includes(null);
   const next: Profile = {
@@ -93,13 +125,11 @@ function SwitchTab() {
       ? { enabled: true, ports: validPorts.filter((p) => p !== null) }
       : flatProfile()),
     ...(form.bond ? { bond: form.bond } : {}),
+    ...(form.speeds.some((s) => s !== null) ? { speeds: form.speeds } : {}),
   };
-  const dirty =
-    !!draft &&
-    (next.bond !== form.base.bond ||
-      next.enabled !== form.base.enabled ||
-      JSON.stringify(next.ports) !== JSON.stringify(form.base.ports));
+  const dirty = !!draft && !sameProfile(next, form.base);
   const bond = form.bond ?? "independent";
+  const speedMismatch = bond === "802.3ad" && form.speeds[4] !== form.speeds[5];
   const bondInvalid =
     !!form.bond &&
     form.enabled &&
@@ -110,9 +140,15 @@ function SwitchTab() {
       rows: form.rows.map((r, j) => (i === j ? { ...r, ...values } : r)),
     });
   }
-  const pending = data.busy && data.seconds > 1;
-  const view = data.busy ? "vlans" : selected;
-  const decision = (keep: boolean) => submit(() => decide(data.id, keep));
+  const pending = data.busy && data.seconds > 1 && !reconnecting;
+  const view = data.busy && permissions.network ? "vlans" : selected;
+  const decision = (keep: boolean) =>
+    submit(
+      () => decide(data.id, keep),
+      (state) =>
+        !state.busy &&
+        sameProfile(state.current, keep ? data.candidate : data.current)
+    );
   return (
     <section className="flex flex-col gap-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -125,12 +161,16 @@ function SwitchTab() {
             <span
               className={cn(
                 "size-2 rounded-full",
-                dirty || data.busy || status.isError
+                dirty || data.busy || reconnecting || status.isError
                   ? "bg-amber-500"
                   : "bg-green-600"
               )}
             />
-            {dirty ? t("hardware.unsaved") : t("hardware.live")}
+            {reconnecting && !data.busy
+              ? t("hardware.busy")
+              : dirty
+                ? t("hardware.unsaved")
+                : t("hardware.live")}
           </span>
           <button
             aria-label={t("hardware.refresh")}
@@ -150,7 +190,7 @@ function SwitchTab() {
           <button
             type="button"
             key={v}
-            disabled={sending || data.busy}
+            disabled={sending || (data.busy && permissions.network)}
             aria-pressed={v === view}
             className={cn(
               "flex-1 rounded-md px-2 py-2 font-semibold whitespace-nowrap",
@@ -161,8 +201,10 @@ function SwitchTab() {
             )}
             onClick={() => select(v)}
           >
-            {t(`metrics.${v}` as const)}
-            {v === "vlans" && data.bonding && " / GE"}
+            {v === "vlans" && data.linkSpeeds
+              ? t("hardware.portSettings")
+              : t(`metrics.${v}` as const)}
+            {v === "vlans" && !data.linkSpeeds && data.bonding && " / GE"}
           </button>
         ))}
       </div>
@@ -181,7 +223,7 @@ function SwitchTab() {
         </p>
       )}
       {view === "qos" ? (
-        <SwitchQos />
+        <SwitchQos canEdit={permissions.network} />
       ) : view !== "vlans" ? (
         <SwitchMetrics view={view} links={data.links} />
       ) : (
@@ -194,7 +236,7 @@ function SwitchTab() {
                   ? t("hardware.active", { seconds: data.seconds })
                   : t("hardware.busy")}
               </span>
-              {pending && (
+              {pending && permissions.network && (
                 <>
                   <Button
                     variant="bwSquare"
@@ -272,19 +314,25 @@ function SwitchTab() {
                     {t("hardware.bondWarning")}
                   </p>
                 )}
-                {bondInvalid && (
+                {(bondInvalid || speedMismatch) && (
                   <p
                     role="alert"
                     className="mt-2 text-sm text-red-700 dark:text-red-300"
                   >
-                    {t("hardware.bondMismatch")}
+                    {t(
+                      speedMismatch
+                        ? "hardware.speedMismatch"
+                        : "hardware.bondMismatch"
+                    )}
                   </p>
                 )}
               </div>
             )}
-            <div className="hidden grid-cols-[1.05fr_1.2fr_1fr_1fr_1.6fr] gap-4 border-b border-neutral-200 px-4 py-3 text-xs font-semibold text-neutral-500 md:grid dark:border-neutral-700 dark:text-neutral-400">
+            <div className="hidden grid-cols-[1.05fr_1.35fr_1fr_1fr_1.6fr] gap-4 border-b border-neutral-200 px-4 py-3 text-xs font-semibold text-neutral-500 md:grid dark:border-neutral-700 dark:text-neutral-400">
               <span>{t("hardware.port")}</span>
-              <span>{t("hardware.link")}</span>
+              <span>
+                {t(data.linkSpeeds ? "hardware.linkSpeed" : "hardware.link")}
+              </span>
               <span>{t("hardware.mode")}</span>
               <span>{t("hardware.native")}</span>
               <span>{t("hardware.tags")}</span>
@@ -294,42 +342,87 @@ function SwitchTab() {
               const name = i < 4 ? "Node " + (i + 1) : port.name.toUpperCase();
               const disabled = locked || !form.enabled;
               const broken = !validPorts[i] && form.enabled;
+              const live = (
+                <span className="flex items-center gap-2 text-sm">
+                  <span
+                    className={cn(
+                      "size-2 shrink-0 rounded-full",
+                      port.link
+                        ? "bg-green-600 dark:bg-lime-400"
+                        : "bg-neutral-300 dark:bg-neutral-600"
+                    )}
+                  />
+                  {port.link
+                    ? port.speed
+                      ? port.speed + " Mbit/s"
+                      : t("hardware.on")
+                    : t("hardware.off")}
+                </span>
+              );
               return (
                 <div
                   key={port.name}
                   className={cn(
-                    "grid grid-cols-2 items-center gap-3 border-neutral-200 px-4 py-3 md:grid-cols-[1.05fr_1.2fr_1fr_1fr_1.6fr] md:gap-4 dark:border-neutral-700",
+                    "grid grid-cols-2 items-center gap-3 border-neutral-200 px-4 py-3 md:grid-cols-[1.05fr_1.35fr_1fr_1fr_1.6fr] md:gap-4 dark:border-neutral-700",
                     i > 0 && "border-t",
                     i === 4 && "border-t-2",
                     broken && "bg-red-50 dark:bg-red-950/30"
                   )}
                 >
-                  <span className="flex items-center gap-2 font-semibold">
-                    <EthernetPort
-                      size={19}
-                      className={
-                        port.link
-                          ? "text-green-700 dark:text-lime-400"
-                          : "text-neutral-400"
-                      }
-                    />
-                    {name}
-                  </span>
-                  <span className="flex items-center gap-2 text-sm">
-                    <span
-                      className={cn(
-                        "size-2 shrink-0 rounded-full",
-                        port.link
-                          ? "bg-green-600 dark:bg-lime-400"
-                          : "bg-neutral-300 dark:bg-neutral-600"
-                      )}
-                    />
-                    {port.link
-                      ? port.speed
-                        ? port.speed + " Mb/s"
-                        : t("hardware.on")
-                      : t("hardware.off")}
-                  </span>
+                  <div className="flex flex-col gap-1">
+                    <span className="flex items-center gap-2 font-semibold">
+                      <EthernetPort
+                        size={19}
+                        className={
+                          port.link
+                            ? "text-green-700 dark:text-lime-400"
+                            : "text-neutral-400"
+                        }
+                      />
+                      {name}
+                    </span>
+                    {data.linkSpeeds && live}
+                  </div>
+                  {data.linkSpeeds ? (
+                    data.current === null ? (
+                      <span>—</span>
+                    ) : (
+                      <label className="min-w-0">
+                        <span className="text-xs md:hidden">
+                          {t("hardware.linkSpeed")}
+                        </span>
+                        <select
+                          className={field}
+                          aria-label={name + " " + t("hardware.linkSpeed")}
+                          disabled={locked}
+                          value={form.speeds[i] ?? "auto"}
+                          onChange={(e) => {
+                            const speed =
+                              e.target.value === "auto"
+                                ? null
+                                : (Number(e.target.value) as LinkSpeed);
+                            setDraft({
+                              ...form,
+                              speeds: form.speeds.map((s, j) =>
+                                i === j ? speed : s
+                              ),
+                            });
+                          }}
+                        >
+                          <option value="auto">
+                            {t("hardware.autoSpeed")}
+                          </option>
+                          {[1000, 100, 10].map((speed) => (
+                            <option key={speed} value={speed}>
+                              {speed} Mbit/s
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    )
+                  ) : (
+                    live
+                  )}
                   {data.current === null ? (
                     <span className="col-span-2 text-neutral-500 md:col-span-3">
                       —
@@ -394,13 +487,16 @@ function SwitchTab() {
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div className="flex flex-1 basis-80 gap-2 text-sm leading-6 text-neutral-600 dark:text-neutral-400">
               <ShieldCheck size={18} className="mt-1 shrink-0" />
-              <p>
-                {t(
-                  form.enabled || data.current?.enabled
-                    ? "hardware.note"
-                    : "hardware.flat"
-                )}
-              </p>
+              <div>
+                <p>
+                  {t(
+                    form.enabled || data.current?.enabled
+                      ? "hardware.note"
+                      : "hardware.flat"
+                  )}
+                </p>
+                {data.linkSpeeds && <p>{t("hardware.speedNote")}</p>}
+              </div>
             </div>
             {!data.busy && (
               <div className="flex flex-wrap gap-2">
@@ -414,8 +510,16 @@ function SwitchTab() {
                   </Button>
                 )}
                 <Button
-                  disabled={locked || invalid || bondInvalid || !dirty}
-                  onClick={() => void submit(() => trial(form.base, next))}
+                  disabled={
+                    locked || invalid || bondInvalid || speedMismatch || !dirty
+                  }
+                  onClick={() =>
+                    void submit(
+                      () => trial(form.base, next),
+                      (state) =>
+                        state.busy && sameProfile(state.candidate, next)
+                    )
+                  }
                 >
                   {t("hardware.test")}
                 </Button>

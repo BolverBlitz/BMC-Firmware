@@ -32,8 +32,8 @@ Stop on the first failure. Firmware Upgrade, Flash Node, Reset Network, and Rebo
 
 ## Nodes
 
-1. Each populated slot shows a name and a power state.
-2. Toggle one node off, confirm, and wait until the UI says it was powered off. Toggle it back on and confirm it was powered on.
+1. Compare the four switches with the live `type=power` response. A slot with an unreadable state shows **Power unknown** and has no active power or restart control. A node can have power while its OS is offline.
+2. With a test node prepared for a power cycle, switch it off from another session. Within a polling interval (three seconds plus request time), the first tab should show it as off and disable **Restart**. Switch it back on and check the new reading. The confirmation toast only acknowledges the command.
 3. **Restart** that node and confirm the restart notice.
 4. **Edit** a node name, **Save**, and reload. The new name is still there. Restore the original name.
 

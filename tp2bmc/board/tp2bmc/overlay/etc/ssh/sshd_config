@@ -37,9 +37,8 @@
 #PubkeyAuthentication yes
 PermitRootLogin no
 
-# The default is to check both .ssh/authorized_keys and .ssh/authorized_keys2
-# but this is overridden so installations will only check .ssh/authorized_keys
-AuthorizedKeysFile	.ssh/authorized_keys
+# Keep user-managed keys and also read keys installed by the BMC UI.
+AuthorizedKeysFile	.ssh/authorized_keys /etc/ssh/bmc-authorized-keys/%u
 
 #AuthorizedPrincipalsFile none
 

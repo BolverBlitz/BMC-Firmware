@@ -30,11 +30,16 @@ pub struct AuthenticationContext<P>
 where
     P: PasswordValidator + 'static,
 {
-    token_store: HashMap<String, Instant>,
+    token_store: HashMap<String, Token>,
     passwds: HashMap<String, String>,
     password_validator: PhantomData<P>,
     expire_timeout: Duration,
     ban_patrol: BanPatrol,
+}
+
+struct Token {
+    username: String,
+    last_access: Instant,
 }
 
 impl<P> AuthenticationContext<P>
@@ -55,35 +60,43 @@ where
         }
     }
 
-    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     pub fn reload_password_cache(
         &mut self,
         password_entries: impl Iterator<Item = (String, String)>,
     ) {
-        self.passwds = HashMap::from_iter(password_entries);
+        let updated = HashMap::from_iter(password_entries);
+        self.token_store
+            .retain(|_, token| updated.get(&token.username) == self.passwds.get(&token.username));
+        self.passwds = updated;
     }
 
     /// This function piggy-backs removes of expired tokens on an authentication
     /// request. This imposes a small penalty on each request. Its deemed not
     /// significant enough to justify optimization given the expected volume
     /// of incoming authentication requests.
-    async fn new_and_remove_expired_tokens(&mut self, key: String) {
-        self.token_store.retain(|_, last_access| {
-            let duration = Instant::now().saturating_duration_since(*last_access);
+    fn new_and_remove_expired_tokens(&mut self, key: String, username: String) {
+        self.token_store.retain(|_, token| {
+            let duration = Instant::now().saturating_duration_since(token.last_access);
             duration <= self.expire_timeout
         });
 
-        self.token_store.insert(key, Instant::now());
+        self.token_store.insert(
+            key,
+            Token {
+                username,
+                last_access: Instant::now(),
+            },
+        );
     }
 
     async fn authorize_bearer(
         &mut self,
         peer: &str,
         token: &str,
-    ) -> Result<(), AuthenticationError> {
+    ) -> Result<String, AuthenticationError> {
         self.ban_patrol.patrole_ban(peer)?;
 
-        let Some(last_access) = self.token_store.get_mut(token) else {
+        let Some(session) = self.token_store.get_mut(token) else {
             return Err(self
                 .ban_patrol
                 .penalize(peer)
@@ -91,12 +104,12 @@ where
                 .unwrap_or(AuthenticationError::NoMatch(token.to_string())));
         };
 
-        let instant = *last_access;
+        let instant = session.last_access;
         let duration = Instant::now().saturating_duration_since(instant);
         if duration < self.expire_timeout {
-            *last_access = Instant::now();
+            session.last_access = Instant::now();
             self.ban_patrol.clear_penalties(peer);
-            return Ok(());
+            return Ok(session.username.clone());
         }
 
         self.token_store.remove(token);
@@ -135,7 +148,7 @@ where
         &mut self,
         peer: &str,
         credentials: &str,
-    ) -> Result<(), AuthenticationError> {
+    ) -> Result<String, AuthenticationError> {
         let decoded = general_purpose::STANDARD.decode(credentials)?;
         let utf8 = std::str::from_utf8(&decoded)?;
         let Some((user, pass)) = utf8.split_once(':') else {
@@ -144,14 +157,15 @@ where
             ));
         };
 
-        self.validate_credentials(peer, user, pass)
+        self.validate_credentials(peer, user, pass)?;
+        Ok(user.to_owned())
     }
 
     pub async fn authorize_request(
         &mut self,
         peer: &str,
         http_authorization_line: &str,
-    ) -> Result<(), SchemedAuthError> {
+    ) -> Result<String, SchemedAuthError> {
         match http_authorization_line.split_once(' ') {
             Some(("Bearer", token)) => self
                 .authorize_bearer(peer, token)
@@ -185,7 +199,7 @@ where
             .take(64)
             .map(char::from)
             .collect();
-        self.new_and_remove_expired_tokens(token.clone()).await;
+        self.new_and_remove_expired_tokens(token.clone(), credentials.username.clone());
 
         Ok(Session {
             id: token, // according Redfish spec, id refers to the session id.
@@ -242,7 +256,18 @@ pub mod tests {
         user_data: impl IntoIterator<Item = (String, String)>,
     ) -> AuthenticationContext<UnixValidator> {
         AuthenticationContext {
-            token_store: HashMap::from_iter(token_data),
+            token_store: token_data
+                .into_iter()
+                .map(|(key, last_access)| {
+                    (
+                        key,
+                        Token {
+                            username: "test_user".into(),
+                            last_access,
+                        },
+                    )
+                })
+                .collect(),
             passwds: HashMap::from_iter(user_data),
             password_validator: PhantomData::<UnixValidator>,
             expire_timeout: Duration::from_secs(20),
@@ -299,8 +324,45 @@ pub mod tests {
             Vec::new(),
         );
         assert_eq!(
-            Ok(()),
+            Ok("test_user".into()),
             context.authorize_request("peer1", "Bearer 123").await
+        );
+    }
+
+    #[actix_web::test]
+    async fn shadow_changes_revoke_only_affected_sessions() {
+        let mut context = build_test_context(
+            [],
+            [
+                ("deleted".into(), "hash".into()),
+                ("changed".into(), "old hash".into()),
+                ("unchanged".into(), "hash".into()),
+            ],
+        );
+        for username in ["deleted", "changed", "unchanged"] {
+            context.new_and_remove_expired_tokens(username.into(), username.into());
+        }
+        context.reload_password_cache(
+            [
+                ("changed".into(), "new hash".into()),
+                ("unchanged".into(), "hash".into()),
+            ]
+            .into_iter(),
+        );
+        assert!(context
+            .authorize_request("peer", "Bearer deleted")
+            .await
+            .is_err());
+        assert!(context
+            .authorize_request("peer", "Bearer changed")
+            .await
+            .is_err());
+        assert_eq!(
+            context
+                .authorize_request("peer", "Bearer unchanged")
+                .await
+                .unwrap(),
+            "unchanged"
         );
     }
 

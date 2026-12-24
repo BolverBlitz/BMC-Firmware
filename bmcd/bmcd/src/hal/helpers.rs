@@ -11,7 +11,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", not(feature = "stubbed")))]
 use std::collections::HashMap;
 const NODE_COUNT: u8 = 4;
 
@@ -81,7 +81,7 @@ pub fn parse_node_power_state(value: &str) -> Option<bool> {
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", not(feature = "stubbed")))]
 pub fn load_lines(chip: &gpiod::Chip) -> HashMap<String, gpiod::LineId> {
     HashMap::from_iter((0..chip.num_lines()).filter_map(|i| {
         chip.line_info(i)

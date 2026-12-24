@@ -622,9 +622,7 @@ export function SwitchMetrics({
               ))}
             </div>
             <p className="text-xs leading-5 text-neutral-500 dark:text-neutral-400">
-              {t(error ? "metrics.counters" : "metrics.perspective", {
-                ms: data?.sample_ms ?? 3000,
-              })}
+              {t(error ? "metrics.counters" : "metrics.perspective")}
             </p>
           </>
         )

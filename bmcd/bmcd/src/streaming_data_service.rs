@@ -14,10 +14,10 @@
 pub mod data_transfer;
 pub mod transfer_context;
 
+use self::data_transfer::UploadSender;
 use crate::api::into_legacy_response::LegacyResponse;
 use crate::streaming_data_service::transfer_context::TransferContext;
 use actix_web::http::StatusCode;
-use bytes::Bytes;
 use futures::future::BoxFuture;
 use futures::Future;
 use humansize::{format_size, DECIMAL};
@@ -30,7 +30,7 @@ use std::{
     time::{Duration, Instant},
 };
 use thiserror::Error;
-use tokio::sync::{mpsc, watch, Mutex};
+use tokio::sync::{watch, Mutex};
 use tokio::task::JoinHandle;
 use tokio::time::sleep;
 use tokio_util::sync::CancellationToken;
@@ -61,15 +61,15 @@ impl StreamingDataService {
     pub async fn request_transfer(
         &self,
         request: TransferRequest,
+        owner: Option<String>,
     ) -> Result<u32, StreamingServiceError> {
-        {
-            let status = self.status.lock().await;
-            if matches!(*status, StreamingState::Transferring(_)) {
-                return Err(StreamingServiceError::WrongState(
-                    status.to_string(),
-                    "Ready, Done, or Error".to_string(),
-                ));
-            }
+        // Reserve the slot until the owner and handle have been installed together.
+        let mut status = self.status.lock().await;
+        if matches!(*status, StreamingState::Transferring(_)) {
+            return Err(StreamingServiceError::WrongState(
+                status.to_string(),
+                "Ready, Done, or Error".to_string(),
+            ));
         }
 
         self.abort_timeout().await;
@@ -79,6 +79,7 @@ impl StreamingDataService {
 
         let context = TransferContext::new(
             id,
+            owner,
             request.process_name,
             request.size,
             request.progress_watcher,
@@ -96,14 +97,38 @@ impl StreamingDataService {
         self.execute_worker(&context, request.worker).await;
         let timeout = Self::cancel_request_on_timeout(self.status.clone());
         *self.timeout_task.lock().await = Some(timeout);
-        *self.status.lock().await = StreamingState::Transferring(context);
+        *status = StreamingState::Transferring(context);
 
         Ok(id)
     }
 
-    pub async fn cancel_all(&self) {
+    fn authorize(
+        context: &TransferContext,
+        id: u32,
+        actor: Option<&str>,
+    ) -> Result<(), StreamingServiceError> {
+        if actor.is_some() && actor != context.owner.as_deref() {
+            return Err(StreamingServiceError::Forbidden);
+        }
+        if context.id != id {
+            return Err(StreamingServiceError::HandlesDoNotMatch);
+        }
+        Ok(())
+    }
+
+    pub async fn cancel_transfer(
+        &self,
+        id: u32,
+        actor: Option<&str>,
+    ) -> Result<(), StreamingServiceError> {
+        let mut status = self.status.lock().await;
+        let StreamingState::Transferring(context) = &*status else {
+            return Err(StreamingServiceError::HandlesDoNotMatch);
+        };
+        Self::authorize(context, id, actor)?;
         self.abort_timeout().await;
-        *self.status.lock().await = StreamingState::Error("cancelled by user".to_string());
+        *status = StreamingState::Error("cancelled by user".to_string());
+        Ok(())
     }
 
     fn cancel_request_on_timeout(status: Arc<Mutex<StreamingState>>) -> JoinHandle<()> {
@@ -175,7 +200,7 @@ impl StreamingDataService {
                 );
                 tracing::debug!("state={new_state}(cancelled={})", was_cancelled);
 
-                if !was_cancelled {
+                if !was_cancelled && ctx.id == id {
                     *status_unlocked = new_state;
                 }
             }
@@ -204,7 +229,8 @@ impl StreamingDataService {
     pub async fn take_sender(
         &self,
         id: u32,
-    ) -> Result<(mpsc::Sender<Bytes>, u64), StreamingServiceError> {
+        actor: Option<&str>,
+    ) -> Result<(UploadSender, u64), StreamingServiceError> {
         let mut status = self.status.lock().await;
         let StreamingState::Transferring(ref mut context) = *status else {
             return Err(StreamingServiceError::WrongState(
@@ -213,16 +239,13 @@ impl StreamingDataService {
             ));
         };
 
-        if id != context.id {
-            return Err(StreamingServiceError::HandlesDoNotMatch);
-        }
+        Self::authorize(context, id, actor)?;
 
         let sender = context
             .data_sender
             .take()
             .ok_or(StreamingServiceError::SenderTaken)?;
         let size = context.size;
-        drop(status);
         self.abort_timeout().await;
 
         Ok((sender, size))
@@ -253,6 +276,8 @@ impl StreamingDataService {
 
 #[derive(Error, Debug)]
 pub enum StreamingServiceError {
+    #[error("Transfer access denied")]
+    Forbidden,
     #[error("cannot execute command in current state. current={0}, expected={1}")]
     WrongState(String, String),
     #[error("unauthorized request for handle")]
@@ -269,6 +294,7 @@ pub enum StreamingServiceError {
 impl From<StreamingServiceError> for LegacyResponse {
     fn from(value: StreamingServiceError) -> Self {
         let status_code = match value {
+            StreamingServiceError::Forbidden => StatusCode::FORBIDDEN,
             StreamingServiceError::WrongState(_, _) => StatusCode::BAD_REQUEST,
             StreamingServiceError::HandlesDoNotMatch => StatusCode::BAD_REQUEST,
             StreamingServiceError::IoError(_) => StatusCode::INTERNAL_SERVER_ERROR,
@@ -351,12 +377,18 @@ mod tests {
         let (sender, written) = watch::channel(7_u64);
         let context = TransferContext::new(
             1,
+            None,
             "firmware upgrade service".into(),
             100,
             written,
             None,
             CancellationToken::new(),
         );
+        assert!(StreamingDataService::authorize(&context, 1, None).is_ok());
+        assert!(matches!(
+            StreamingDataService::authorize(&context, 1, Some("ops")),
+            Err(StreamingServiceError::Forbidden)
+        ));
         let transferring = serde_json::to_value(StreamingState::Transferring(context)).unwrap();
         assert_eq!(transferring["Transferring"]["id"], 1);
         assert_eq!(
@@ -373,7 +405,7 @@ mod tests {
 pub struct TransferRequest {
     pub process_name: String,
     pub size: u64,
-    pub sender: Option<mpsc::Sender<bytes::Bytes>>,
+    pub sender: Option<UploadSender>,
     pub progress_watcher: watch::Receiver<u64>,
     pub worker: BoxFuture<'static, anyhow::Result<()>>,
     pub cancel: CancellationToken,

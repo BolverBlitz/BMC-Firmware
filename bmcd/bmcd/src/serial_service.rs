@@ -16,6 +16,7 @@ use self::serial_handler::Encoding;
 use crate::api::{
     get_node_param,
     into_legacy_response::{LegacyResponse, LegacyResult},
+    users,
 };
 use crate::serial_service::serial_websocket::run_websocket;
 use actix_web::{
@@ -35,8 +36,12 @@ pub fn serial_config(cfg: &mut web::ServiceConfig) {
 }
 
 #[post("/serial/status")]
-async fn serial_status(serials: web::Data<SerialConnections>) -> impl Responder {
-    serde_json::to_string(&serials.get_state().await).unwrap_or_else(|e| e.to_string())
+async fn serial_status(
+    req: HttpRequest,
+    serials: web::Data<SerialConnections>,
+) -> actix_web::Result<impl Responder> {
+    users::require(&req, |r| r.node_terminal)?;
+    Ok(web::Json(serials.get_state().await))
 }
 
 pub async fn legacy_serial_set_handler(
@@ -105,6 +110,7 @@ async fn handle_ws(
     stream: web::Payload,
     serials: web::Data<SerialConnections>,
 ) -> Result<HttpResponse, actix_web::Error> {
+    let revoked = users::terminal_access(&req)?;
     let node = get_node_param(&query)?;
     let (mut res, mut session, msg_stream) = actix_ws::handle(&req, stream)?;
     let browser = req.headers().contains_key("sec-websocket-protocol")
@@ -134,7 +140,11 @@ async fn handle_ws(
                         return;
                     }
                 }
-                run_websocket(session, msg_stream, stream, sink).await;
+                tokio::select! {
+                    biased;
+                    _ = revoked => (),
+                    _ = run_websocket(session, msg_stream, stream, sink) => (),
+                }
             });
             Ok(res)
         }

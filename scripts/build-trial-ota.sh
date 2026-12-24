@@ -5,9 +5,21 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 sdk=${TP2_SDK:-$HOME/rkweb}
 qos="$sdk/qos"
 base="${TP2_BASE:-$root/dist/TP2-PR258/OTA-Test/TP2-OTA-v2.3.0-Uboot2024-TEST.tpu}"
-out="$root/dist/TP2-Monorepo/TP2-Uboot2024-QoS-TEST-$(date -u +%Y%m%d-%H%M%S).tpu"
+name=TP2-Uboot2024-QoS-TEST
+features=()
+kernel_inputs=("$qos/running.config" "$qos/linux-6.18.50.tar.xz")
+if [[ $# == 1 && $1 == --users-only ]]; then
+    base="${TP2_BASE:-$root/dist/TP2-Monorepo/TP2-Monorepo-Uboot2024-QoS-TEST.tpu}"
+    name=TP2-Users-TEST-Base20261222
+    features=(--features password-only)
+    kernel_inputs=()
+elif [[ $# != 0 ]]; then
+    echo "usage: $0 [--users-only]" >&2
+    exit 2
+fi
+out="$root/dist/TP2-Monorepo/$name-$(date -u +%Y%m%d-%H%M%S).tpu"
 headers=("$sdk"/build/target/armv7-unknown-linux-gnueabi/release/build/openssl-sys-*/out/openssl-build/install/include)
-for file in "$base" "$sdk/env.sh" "$qos/running.config" "$qos/linux-6.18.50.tar.xz" \
+for file in "$base" "$sdk/env.sh" "${kernel_inputs[@]}" \
     "$qos/link/libc.so" "$sdk/rootfs/usr/lib/libssl.so" "${headers[0]}/openssl/opensslv.h"; do
     [[ -s "$file" ]] || { echo "Missing trial build input: $file" >&2; exit 1; }
 done
@@ -34,18 +46,24 @@ daemon="$CARGO_TARGET_DIR/armv7-unknown-linux-gnueabi/release/bmcd"
     export ARMV7_UNKNOWN_LINUX_GNUEABI_OPENSSL_LIB_DIR="$sdk/rootfs/usr/lib"
     export ARMV7_UNKNOWN_LINUX_GNUEABI_OPENSSL_INCLUDE_DIR="${headers[0]}"
     export CARGO_TARGET_ARMV7_UNKNOWN_LINUX_GNUEABI_RUSTFLAGS="$CARGO_TARGET_ARMV7_UNKNOWN_LINUX_GNUEABI_RUSTFLAGS -L native=$qos/link -C link-arg=-Wl,-rpath-link,$sdk/rootfs/lib"
-    cargo test --locked -p bmcd
-    cargo build --release --locked --target armv7-unknown-linux-gnueabi -p bmcd
-    qemu-arm-static -L "$sdk/rootfs" -E LD_BIND_NOW=1 "$daemon" --version
+    cargo test --locked -p bmcd "${features[@]}"
+    cargo build --release --locked --target armv7-unknown-linux-gnueabi -p bmcd "${features[@]}"
+    # Keep a private copy even when another build shares CARGO_TARGET_DIR.
+    install -m 755 "$daemon" "$work/bmcd-arm"
+    qemu-arm-static -L "$sdk/rootfs" -E LD_BIND_NOW=1 "$work/bmcd-arm" --version
 )
 
 export PATH="$sdk/fs/usr/bin:$qos/tools/usr/bin:/usr/local/bin:/usr/bin:/bin"
 export M4="$qos/tools/usr/bin/m4" BISON_PKGDATADIR="$qos/tools/usr/share/bison"
 export CROSS_COMPILE="$qos/gcc-15.3.0-nolibc/arm-linux-gnueabi/bin/arm-linux-gnueabi-"
 bash webui/tests/qos.sh
-tar -xJf "$qos/linux-6.18.50.tar.xz" -C "$work"
-linux="$work/linux-6.18.50"
-bash webui/kernel/build-linux.sh "$linux" "$root" "$qos/running.config"
-TMPDIR="$work" bash webui/kernel/package-ota.sh "$base" "$linux" "$daemon" "$work/bmc-ui/dist" "$out"
+if [[ ${1:-} == --users-only ]]; then
+    linux=--keep-kernel
+else
+    tar -xJf "$qos/linux-6.18.50.tar.xz" -C "$work"
+    linux="$work/linux-6.18.50"
+    bash webui/kernel/build-linux.sh "$linux" "$root" "$qos/running.config"
+fi
+TMPDIR="$work" bash webui/kernel/package-ota.sh "$base" "$linux" "$work/bmcd-arm" "$work/bmc-ui/dist" "$out"
 (cd "$(dirname "$out")" && sha256sum -c "$(basename "$out").sha256")
 echo "Test OTA: $out"

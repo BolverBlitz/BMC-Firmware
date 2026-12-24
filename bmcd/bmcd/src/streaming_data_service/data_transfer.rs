@@ -30,9 +30,18 @@ use tokio::io::AsyncBufRead;
 use tokio::io::AsyncRead;
 use tokio::io::BufReader;
 use tokio::sync::mpsc;
-use tokio_stream::wrappers::ReceiverStream;
 use tokio_stream::StreamExt;
 use tokio_util::io::StreamReader;
+
+// Dropping the HTTP request is not a successful end of file. Only a
+// complete multipart field of the declared size may finish an upload.
+#[derive(Debug)]
+pub enum UploadFrame {
+    Data(Bytes),
+    Complete,
+}
+
+pub type UploadSender = mpsc::Sender<UploadFrame>;
 
 #[derive(Debug)]
 pub enum DataTransfer {
@@ -43,8 +52,8 @@ pub enum DataTransfer {
         file_name: PathBuf,
         size: u64,
         sha256: Option<bytes::Bytes>,
-        sender: Option<mpsc::Sender<bytes::Bytes>>,
-        receiver: Option<mpsc::Receiver<bytes::Bytes>>,
+        sender: Option<UploadSender>,
+        receiver: Option<mpsc::Receiver<UploadFrame>>,
     },
     Url {
         file_name: PathBuf,
@@ -164,9 +173,18 @@ impl DataTransfer {
                 sender: _,
                 receiver,
             } => {
+                let rx = receiver.take().expect("cannot take reader twice");
                 let receiver_stream =
-                    ReceiverStream::new(receiver.take().expect("cannot take reader twice"))
-                        .map(Ok::<bytes::Bytes, io::Error>);
+                    Box::pin(futures::stream::try_unfold(rx, |mut rx| async move {
+                        match rx.recv().await {
+                            Some(UploadFrame::Data(data)) => Ok(Some((data, rx))),
+                            Some(UploadFrame::Complete) => Ok(None),
+                            None => Err(io::Error::new(
+                                ErrorKind::UnexpectedEof,
+                                "Upload interrupted",
+                            )),
+                        }
+                    }));
                 Ok(build_reader_object(
                     file_name,
                     sha256.clone(),
@@ -189,7 +207,7 @@ impl DataTransfer {
         }
     }
 
-    pub fn sender_half(&mut self) -> Option<mpsc::Sender<Bytes>> {
+    pub fn sender_half(&mut self) -> Option<UploadSender> {
         if let Self::Remote {
             file_name: _,
             size: _,
@@ -260,7 +278,7 @@ fn available_memory() -> io::Result<u64> {
         }
     }
 
-    let page_size = nix::unistd::sysconf(nix::unistd::SysconfVar::PAGE_SIZE)?
-        .unwrap_or(4096) as u64;
+    let page_size =
+        nix::unistd::sysconf(nix::unistd::SysconfVar::PAGE_SIZE)?.unwrap_or(4096) as u64;
     Ok(page_size.saturating_mul(12_800))
 }

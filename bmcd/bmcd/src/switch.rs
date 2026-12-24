@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Limited, typed interface to the TP2 DSA VLAN configuration. Only handle the
+//! Limited, typed interface to the TP2 DSA switch configuration. Only handle the
 //! factory bridge or complete profiles written by this implementation.
 use actix_web::{web, HttpResponse};
 use serde::{Deserialize, Serialize};
@@ -10,6 +10,7 @@ use std::{
     path::Path,
     process::{Command, Stdio},
 };
+pub(crate) mod links;
 mod metrics;
 mod qos;
 pub(crate) use metrics::start_sampler;
@@ -50,6 +51,13 @@ struct Profile {
     ports: [Port; 6],
     #[serde(default, skip_serializing_if = "Option::is_none")]
     bond: Option<Bond>,
+    // Omit all-auto so existing v1 profiles still match their exact INI bytes.
+    #[serde(default, skip_serializing_if = "all_auto")]
+    speeds: [Option<u16>; 6],
+}
+
+fn all_auto(speeds: &[Option<u16>; 6]) -> bool {
+    speeds.iter().all(Option::is_none)
 }
 
 impl Profile {
@@ -57,6 +65,7 @@ impl Profile {
         Self {
             enabled: false,
             bond: None,
+            speeds: [None; 6],
             ports: std::array::from_fn(|_| Port {
                 native: 1,
                 tags: vec![],
@@ -64,6 +73,14 @@ impl Profile {
         }
     }
     fn valid(&self) -> bool {
+        if !self
+            .speeds
+            .iter()
+            .all(|s| matches!(s, None | Some(10 | 100 | 1000)))
+            || (self.bond == Some(Bond::Lacp) && self.speeds[4] != self.speeds[5])
+        {
+            return false;
+        }
         if self.bond.is_some() && self.ports[4] != self.ports[5] {
             return false;
         }
@@ -205,7 +222,7 @@ fn status() -> Value {
     let candidate = fs::read_to_string(dir.join("new"))
         .ok()
         .and_then(|s| Profile::parse(&s));
-    json!({"bonding":bonding_supported(), "links":links, "editable":conf.as_ref().is_some_and(editable),
+    json!({"bonding":bonding_supported(), "linkSpeeds":true, "links":links, "editable":conf.as_ref().is_some_and(editable),
         "current":conf, "candidate":candidate, "busy":dir.exists(),
         "id":read(dir.join("id")), "seconds":read(dir.join("seconds")).parse::<u32>().unwrap_or(0),
         "failed":Path::new("/run/tp2-web-switch.failed").exists()})
@@ -239,9 +256,19 @@ fn start(change: Change) -> io::Result<()> {
         fs::write(dir.join("flat"), flat.ini())?;
         flat.bond = Some(Bond::Backup);
         fs::write(dir.join("bondflat"), flat.ini())?;
-        // No user data is parsed by a shell. Only typed bond modes and validated IDs enter the INI.
+        // The independent worker must be able to restore the PHYs even if bmcd restarts.
+        let links_only = change.base.bond == change.next.bond
+            && change.base.enabled == change.next.enabled
+            && change.base.ports == change.next.ports;
+        let link_worker = if change.base.speeds != change.next.speeds {
+            std::env::current_exe()?
+        } else {
+            Default::default()
+        };
         let mut child = Command::new("/bin/sh")
             .args(["-c", WORKER])
+            .env("TP2_LINK_WORKER", link_worker)
+            .env("TP2_LINKS_ONLY", if links_only { "1" } else { "0" })
             .current_dir(dir)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -265,7 +292,21 @@ async fn inspect() -> HttpResponse {
         .json(status())
 }
 
-async fn trial(body: web::Json<Change>) -> HttpResponse {
+struct NetworkWrite;
+
+impl actix_web::FromRequest for NetworkWrite {
+    type Error = actix_web::Error;
+    type Future = std::future::Ready<Result<Self, Self::Error>>;
+
+    fn from_request(
+        request: &actix_web::HttpRequest,
+        _: &mut actix_web::dev::Payload,
+    ) -> Self::Future {
+        std::future::ready(crate::api::users::require(request, |r| r.network).map(|_| Self))
+    }
+}
+
+async fn trial(_: NetworkWrite, body: web::Json<Change>) -> HttpResponse {
     let change = body.into_inner();
     if !change.next.valid() || !change.base.valid() || change.base == change.next {
         return HttpResponse::BadRequest().finish();
@@ -282,7 +323,7 @@ struct Decision {
     keep: bool,
 }
 
-async fn decide(body: web::Json<Decision>) -> HttpResponse {
+async fn decide(_: NetworkWrite, body: web::Json<Decision>) -> HttpResponse {
     let dir = Path::new(DIR);
     if body.id.len() != 32
         || body.id != read(dir.join("id"))
@@ -314,6 +355,66 @@ pub fn routes(cfg: &mut web::ServiceConfig) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[actix_web::test]
+    async fn switch_writes_check_network_before_processing_body() {
+        use crate::{
+            api::users::{Rights, UserAccounts},
+            authentication::authentication_service::ApiPrincipal,
+        };
+        use actix_web::{http::StatusCode, test, App, HttpMessage};
+        let (accounts, update) = UserAccounts::for_test("ops", Rights::default());
+        let app = test::init_service(App::new().app_data(accounts).configure(routes)).await;
+        for path in ["/switch/qos", "/switch/trial", "/switch/decide"] {
+            for network in [false, true] {
+                update(Rights {
+                    network,
+                    ..Rights::default()
+                });
+                let req = test::TestRequest::post()
+                    .uri(path)
+                    .set_json(serde_json::json!({}))
+                    .to_request();
+                req.extensions_mut()
+                    .insert(ApiPrincipal::User("ops".into()));
+                let response = test::call_service(&app, req).await;
+                assert_eq!(
+                    response.status(),
+                    if network {
+                        StatusCode::BAD_REQUEST
+                    } else {
+                        StatusCode::FORBIDDEN
+                    }
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn link_speeds_are_independent_of_vlan_filtering() {
+        let mut p = Profile::flat();
+        assert!(!p.ini().contains("speeds"));
+        p.speeds = [Some(10), Some(100), Some(1000), None, Some(100), None];
+        for enabled in [false, true] {
+            p.enabled = enabled;
+            assert_eq!(Profile::parse(&p.ini()), Some(p.clone()));
+            assert_eq!(
+                serde_json::to_value(&p).unwrap()["speeds"],
+                json!([10, 100, 1000, null, 100, null])
+            );
+        }
+        p.bond = Some(Bond::Backup);
+        assert!(p.valid());
+        p.bond = Some(Bond::Lacp);
+        assert!(!p.valid());
+        p.speeds[5] = p.speeds[4];
+        assert!(p.valid());
+        for invalid in [0, 11, 2500] {
+            p.speeds[0] = Some(invalid);
+            assert!(!p.valid());
+            assert!(Profile::parse(&p.ini()).is_none());
+        }
+    }
+
     #[test]
     fn bond_profiles() {
         let mut p = Profile::flat();

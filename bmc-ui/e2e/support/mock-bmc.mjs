@@ -6,9 +6,25 @@ import { createServer } from "node:http";
 
 const PORT = Number(process.env.MOCK_BMC_PORT ?? 18788);
 
-const state = { uploadDone: false };
+const builtinUser = {
+  username: "turing",
+  builtin: true,
+  manage_users: true,
+  permissions: {
+    node_firmware: true,
+    node_power: true,
+    node_terminal: true,
+    network: true,
+  },
+  can_edit: true,
+  can_delegate: true,
+  password_enabled: true,
+  ssh_keys: [],
+};
+const state = { uploadDone: false, users: [builtinUser] };
 
 const ABOUT = {
+  boot_mode: "trial",
   board_model: "Turing RK1 / Turing Pi 2.5",
   board_revision: "1.0",
   hostname: "turingpi",
@@ -40,15 +56,60 @@ function readBody(req) {
 
 const server = createServer(async (req, res) => {
   const url = new URL(req.url, `http://127.0.0.1:${PORT}`);
-  await readBody(req);
+  const body = await readBody(req);
 
   if (req.method === "POST" && url.pathname === "/__reset") {
     state.uploadDone = false;
+    state.users = [builtinUser];
     return send(res, 200, { ok: true });
   }
 
   if (req.method === "POST" && url.pathname === "/api/bmc/authenticate") {
     return send(res, 200, { id: "mock-token", description: "", name: "root" });
+  }
+
+  if (url.pathname === "/api/bmc/permissions") {
+    return send(res, 200, { ...builtinUser.permissions, admin: true });
+  }
+  if (url.pathname === "/api/bmc/users") {
+    if (req.method === "GET") return send(res, 200, state.users);
+    if (req.method === "POST") {
+      const { username, password, ssh_keys, manage_users, permissions } =
+        JSON.parse(body);
+      state.users.push({
+        username,
+        builtin: false,
+        manage_users: !!manage_users,
+        permissions,
+        can_edit: true,
+        can_delegate: true,
+        password_enabled: !!password,
+        ssh_keys,
+      });
+      return send(res, 201, {});
+    }
+  }
+  const userPath =
+    /^\/api\/bmc\/users\/([^/]+)(?:\/(password|ssh-keys|permissions))?$/.exec(
+      url.pathname
+    );
+  if (userPath) {
+    const [, name, field] = userPath;
+    const user = state.users.find(({ username }) => username === name);
+    if (!user || user.builtin) return send(res, 404, {});
+    if (req.method === "PUT" && field === "permissions") {
+      user.manage_users = JSON.parse(body).manage_users;
+      user.permissions = JSON.parse(body).permissions;
+    } else if (req.method === "PUT" && field === "ssh-keys") {
+      user.ssh_keys = JSON.parse(body).ssh_keys;
+    } else if (req.method === "PUT" && field === "password") {
+      user.password_enabled = JSON.parse(body).mode === "password";
+    } else if (req.method === "DELETE" && !field) {
+      state.users = state.users.filter(({ username }) => username !== name);
+    } else {
+      return send(res, 404, {});
+    }
+    return send(res, 204, {});
   }
 
   if (req.method === "POST" && url.pathname.startsWith("/api/bmc/upload/")) {
@@ -81,7 +142,7 @@ const server = createServer(async (req, res) => {
     return send(
       res,
       200,
-      wrap({ node1: "1", node2: "0", node3: "1", node4: "0" })
+      wrap([{ node1: "1", node2: "0", node3: "Unknown", node4: "0" }])
     );
   }
   if (opt === "get" && ty === "usb") {
@@ -95,6 +156,7 @@ const server = createServer(async (req, res) => {
     );
   }
   if (opt === "get" && ty === "usb_node1") return send(res, 200, wrap(false));
+  if (opt === "get" && ty === "cooling") return send(res, 200, wrap([]));
   if (opt === "get" && ty === "info")
     return send(res, 200, wrap({ ip: [], storage: [] }));
   if (opt === "get" && ty === "node_info") {
@@ -104,7 +166,12 @@ const server = createServer(async (req, res) => {
       power_on_time: null,
       uart_baud: null,
     };
-    return send(res, 200, wrap([empty, empty, empty, empty]));
+    // Deliberately disagree with the live power values for nodes 1 and 2.
+    return send(
+      res,
+      200,
+      wrap([empty, { ...empty, power_on_time: 42 }, empty, empty])
+    );
   }
   return send(res, 200, wrap({}));
 });

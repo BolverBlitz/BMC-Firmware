@@ -26,6 +26,7 @@ async function setup(page: Page, supported: boolean) {
           ports: links.map(() => ({ native: 1, tags: [] })),
         },
         links,
+        linkSpeeds: true,
         editable: true,
         candidate: null,
         busy: false,
@@ -129,17 +130,22 @@ test("validates limits, sends kbit values and confirms pending test", async ({
   const input = page.getByLabel("Node 1 Senden (Mbit/s)");
   if (process.env.RK_SHOTS)
     await page.screenshot({ path: "../qos.png", fullPage: true });
-  await input.fill("100.004");
+  await expect(input).toHaveAttribute("placeholder", "Unbegrenzt");
+  await input.fill("1000.001");
   await expect(page.getByRole("button", { name: "Testen" })).toBeDisabled();
-  await input.fill("100.000");
-  await page.getByLabel("Node 1 Empfangen (Mbit/s)").fill("250.008");
+  await input.fill("-1");
+  await expect(page.getByRole("button", { name: "Testen" })).toBeDisabled();
+  await input.fill("100.004");
+  await page.getByLabel("Node 1 Empfangen (Mbit/s)").fill("250.003");
+  await page.getByLabel("GE0 Senden (Mbit/s)").fill("0.0001");
   await page.getByLabel("Node 1 Priorität").selectOption("7");
   await page.getByRole("button", { name: "Testen" }).click();
   await expect(page.getByText(/QoS-Test läuft noch.*120/)).toBeVisible();
   expect(posted).toMatchObject({
     action: "test",
     ports: expect.arrayContaining([
-      expect.objectContaining({ ingress: 100000, egress: 250008, priority: 7 }),
+      expect.objectContaining({ ingress: 100004, egress: 250003, priority: 7 }),
+      expect.objectContaining({ name: "ge0", ingress: 1, egress: 0 }),
     ]),
   });
   await page.getByRole("button", { name: "Zurücksetzen" }).click();
@@ -160,4 +166,34 @@ test("validates limits, sends kbit values and confirms pending test", async ({
   ).toBeLessThanOrEqual(390);
   if (process.env.RK_SHOTS)
     await page.screenshot({ path: "../qos-mobile.png", fullPage: true });
+});
+
+test("Netzwerk ohne Schreibrecht zeigt Messwerte und sperrt VLAN und QoS", async ({
+  page,
+}) => {
+  await setup(page, true);
+  await page.route("**/api/bmc/permissions", (route) =>
+    route.fulfill({
+      json: {
+        node_power: true,
+        node_terminal: true,
+        node_firmware: true,
+        network: false,
+        admin: false,
+      },
+    })
+  );
+  const metrics = page.waitForResponse("**/api/bmc/switch/metrics");
+  await page.goto("/switch");
+  expect((await metrics).ok()).toBe(true);
+  await page
+    .getByRole("button", { name: "Ports / VLANs", exact: true })
+    .click();
+  await expect(page.getByRole("switch")).toBeDisabled();
+  await expect(page.getByLabel("Node 1 Link-Speed")).toBeDisabled();
+  await page.getByRole("button", { name: "QoS & Limits" }).click();
+  await expect(page.getByLabel("Node 1 Senden (Mbit/s)")).toBeDisabled();
+  await expect(
+    page.getByRole("button", { name: "Änderungen testen" })
+  ).toBeDisabled();
 });
