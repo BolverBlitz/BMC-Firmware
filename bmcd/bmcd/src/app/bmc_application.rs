@@ -30,13 +30,16 @@ use std::ffi::c_ulong;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::PathBuf;
 use std::process::Command;
+use std::sync::Arc;
 use std::time::Duration;
 use tokio::fs::OpenOptions;
 use tokio::io::{AsyncRead, AsyncSeek, AsyncSeekExt, AsyncWrite, AsyncWriteExt};
+use tokio::sync::Mutex;
 use tokio::time::sleep;
 use tracing::{debug, info, instrument, trace};
 
-use super::cooling_device::{get_cooling_state, set_cooling_state, CoolingDevice};
+use super::cooling_device::{get_cooling_state, set_cooling_state, CoolingDevice, SYSTEM_FAN};
+use super::fan::{FanCurve, PwmFan};
 
 pub type NodeInfos = [NodeInfo; 4];
 type CoolingMap = HashMap<u64, c_ulong>;
@@ -51,6 +54,13 @@ pub const NODE_INFO_KEY: &str = "node_info";
 pub const NODE1_USB_MODE: &str = "node1_usb";
 pub const COOLING_DEVICES: &str = "cooling_devices";
 const COOLING_CAPACITY: usize = 10;
+const FAN_CURVE: &str = "fan_curve";
+
+fn cooling_key(device: &str) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    device.hash(&mut hasher);
+    hasher.finish()
+}
 
 /// Describes the different configuration the USB bus can be setup
 #[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq, Eq)]
@@ -78,6 +88,7 @@ pub struct BmcApplication {
     pub(super) power_controller: PowerController,
     pub(super) app_db: ApplicationPersistency,
     node_drivers: NodeDrivers,
+    fan_control: Mutex<()>,
 }
 
 impl BmcApplication {
@@ -91,6 +102,7 @@ impl BmcApplication {
             .register_key(USB_CONFIG, &UsbConfig::UsbA(NodeId::Node1))
             .register_key(NODE_INFO_KEY, &NodeInfos::default())
             .register_key(NODE1_USB_MODE, &false)
+            .register_key(FAN_CURVE, &FanCurve::default())
             .register_key(
                 COOLING_DEVICES,
                 &CoolingMap::with_capacity(COOLING_CAPACITY),
@@ -106,6 +118,7 @@ impl BmcApplication {
             power_controller,
             app_db,
             node_drivers,
+            fan_control: Mutex::new(()),
         };
 
         instance.initialize().await?;
@@ -198,6 +211,7 @@ impl BmcApplication {
 
     async fn initialize_cooling(&self) -> anyhow::Result<()> {
         let store = self.app_db.try_get::<CoolingMap>(COOLING_DEVICES).await?;
+        let curve = self.app_db.try_get::<FanCurve>(FAN_CURVE).await?;
         let devices = get_cooling_state().await;
 
         info!(
@@ -212,12 +226,12 @@ impl BmcApplication {
 
         let mut set_devices = Vec::new();
         for dev in devices {
-            let mut hasher = DefaultHasher::new();
-            dev.device.hash(&mut hasher);
-            let hash = hasher.finish();
+            let hash = cooling_key(&dev.device);
 
             if let Some(speed) = store.get(&hash) {
-                set_cooling_state(&dev.device, speed).await?;
+                if dev.device != SYSTEM_FAN || !curve.enabled {
+                    set_cooling_state(&dev.device, speed).await?;
+                }
                 set_devices.push((hash, *speed));
             }
         }
@@ -500,14 +514,20 @@ impl BmcApplication {
     }
 
     pub async fn set_cooling_speed(&self, device: &str, speed: c_ulong) -> anyhow::Result<()> {
+        let _guard = self.fan_control.lock().await;
+        if device == SYSTEM_FAN {
+            let curve = self.app_db.try_get::<FanCurve>(FAN_CURVE).await?;
+            ensure!(
+                !curve.enabled,
+                "Disable the fan curve before setting a manual speed"
+            );
+        }
         let res = set_cooling_state(device, &speed).await;
 
         if res.is_ok() {
             let mut cooling = self.app_db.try_get::<CoolingMap>(COOLING_DEVICES).await?;
             if cooling.len() < COOLING_CAPACITY {
-                let mut hasher = DefaultHasher::new();
-                device.hash(&mut hasher);
-                let value = cooling.entry(hasher.finish()).or_default();
+                let value = cooling.entry(cooling_key(device)).or_default();
                 *value = speed;
                 self.app_db.try_set(COOLING_DEVICES, cooling).await?;
             } else {
@@ -523,5 +543,61 @@ impl BmcApplication {
 
     pub async fn get_cooling_devices() -> anyhow::Result<Vec<CoolingDevice>> {
         Ok(get_cooling_state().await)
+    }
+
+    pub async fn fan_curve(&self) -> anyhow::Result<Option<FanCurve>> {
+        if PwmFan::detect().await.is_none() {
+            return Ok(None);
+        }
+        Ok(Some(self.app_db.try_get(FAN_CURVE).await?))
+    }
+
+    pub async fn set_fan_curve(&self, fan: PwmFan, curve: FanCurve) -> anyhow::Result<()> {
+        let _guard = self.fan_control.lock().await;
+        let previous = self.app_db.try_get::<FanCurve>(FAN_CURVE).await?;
+        if curve.enabled {
+            fan.update(&curve).await?;
+        } else if previous.enabled {
+            let manual = self.app_db.try_get::<CoolingMap>(COOLING_DEVICES).await?;
+            let state = manual
+                .get(&cooling_key(SYSTEM_FAN))
+                .map(|&speed| speed as usize)
+                .filter(|&state| state <= fan.max_state())
+                .unwrap_or(fan.max_state());
+            fan.set_state(state).await?;
+        }
+        self.app_db.try_set(FAN_CURVE, curve).await?;
+        Ok(())
+    }
+
+    pub fn start_fan_curve(self: &Arc<Self>) {
+        let bmc = Arc::downgrade(self);
+        tokio::spawn(async move {
+            let mut interval = tokio::time::interval(Duration::from_secs(3));
+            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            let mut failed = false;
+            loop {
+                interval.tick().await;
+                let Some(bmc) = bmc.upgrade() else { break };
+                let result = bmc.refresh_fan_curve().await;
+                if let Err(ref error) = result {
+                    if !failed {
+                        tracing::warn!("Failed to update BMC fan: {error:#}");
+                    }
+                }
+                failed = result.is_err();
+            }
+        });
+    }
+
+    async fn refresh_fan_curve(&self) -> anyhow::Result<()> {
+        let _guard = self.fan_control.lock().await;
+        let curve = self.app_db.try_get::<FanCurve>(FAN_CURVE).await?;
+        if curve.enabled {
+            curve.validate()?;
+            let fan = PwmFan::detect().await.context("PWM fan is unavailable")?;
+            fan.update(&curve).await?;
+        }
+        Ok(())
     }
 }

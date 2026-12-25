@@ -1,13 +1,18 @@
+import { sha256 } from "@noble/hashes/sha2.js";
+import { bytesToHex } from "@noble/hashes/utils.js";
+import { useIsMutating } from "@tanstack/react-query";
 import { createLazyFileRoute } from "@tanstack/react-router";
-import { useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import ConfirmationModal from "@/components/ConfirmationModal";
+import ConfirmTrial from "@/components/ConfirmTrial";
 import TabView from "@/components/TabView";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Progress } from "@/components/ui/progress";
 import { useFlash } from "@/hooks/use-flash";
+import { useAboutTabData } from "@/lib/api/get";
 import { usePermissions } from "@/lib/api/users";
 
 export const Route = createLazyFileRoute("/_tabLayout/settings/firmware")({
@@ -17,9 +22,17 @@ export const Route = createLazyFileRoute("/_tabLayout/settings/firmware")({
 function FirmwareUpgrade() {
   const { t } = useTranslation();
   const { admin } = usePermissions();
-  const formRef = useRef<HTMLFormElement>(null);
+  const { data, isError } = useAboutTabData(true);
+  const confirming = useIsMutating({ mutationKey: ["confirmTrial"] }) > 0;
+  const [selection, setSelection] = useState<{
+    file: File;
+    checksum?: string | null;
+  }>();
+  const { file, checksum } = selection ?? {};
   const [statusMessage, setStatusMessage] = useState("");
-  const [confirmFlashModal, setConfirmFlashModal] = useState(false);
+  const [pendingUpload, setPendingUpload] = useState<
+    { file: File; sha256: string } | { url: string }
+  >();
   const {
     flashType,
     isFlashing,
@@ -29,53 +42,99 @@ function FirmwareUpgrade() {
     handleFirmwareUpload,
   } = useFlash();
 
+  useEffect(() => {
+    if (!file) return;
+
+    const controller = new AbortController();
+    const hash = sha256.create();
+    const updateChecksum = (value: string | null) => {
+      if (controller.signal.aborted) return;
+      setSelection((current) =>
+        current?.file === file ? { file, checksum: value } : current
+      );
+    };
+    void file
+      .stream()
+      .pipeTo(
+        new WritableStream<Uint8Array>({
+          write(chunk) {
+            hash.update(chunk);
+          },
+        }),
+        { signal: controller.signal }
+      )
+      .then(() => updateChecksum(bytesToHex(hash.digest())))
+      .catch(() => updateChecksum(null));
+
+    return () => controller.abort();
+  }, [file]);
+
   if (_statusMessage && _statusMessage !== statusMessage) {
     setStatusMessage(_statusMessage);
   }
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const uploadDisabled =
+    !admin ||
+    confirming ||
+    firmwareUpdateMutation.isPending ||
+    isFlashing ||
+    (!!file && !checksum);
+
+  const handleSubmit = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    if (admin) setConfirmFlashModal(true);
+    if (uploadDisabled) return;
+
+    if (file) {
+      if (checksum) setPendingUpload({ file, sha256: checksum });
+    } else {
+      const url = new FormData(e.currentTarget).get("file-url");
+      if (typeof url === "string") setPendingUpload({ url });
+    }
   };
 
   const handleUpload = () => {
-    if (formRef.current) {
-      setConfirmFlashModal(false);
-
-      const form = formRef.current;
-      const file = (form.elements.namedItem("file") as HTMLInputElement)
-        .files?.[0];
-      const url = (form.elements.namedItem("file-url") as HTMLInputElement)
-        .value;
-      const sha256 = (form.elements.namedItem("sha256") as HTMLInputElement)
-        .value;
-
-      void handleFirmwareUpload({ file, url, sha256 });
-    }
+    if (!pendingUpload || uploadDisabled) return;
+    setPendingUpload(undefined);
+    void handleFirmwareUpload(pendingUpload);
   };
 
   return (
     <TabView title={t("firmwareUpgrade.header")}>
-      <form ref={formRef} onSubmit={handleSubmit}>
+      {!isError && <ConfirmTrial data={data} showMode />}
+      <form onSubmit={handleSubmit}>
         <div className="mb-4">
           <Input
             type="file"
             name="file"
             label={t("firmwareUpgrade.fileInput")}
             accept=".tpu,.tpu.xz,application/octet-stream"
+            onChange={(e) => {
+              const nextFile = e.currentTarget.files?.[0];
+              // Allow selecting the same file again after a read error.
+              e.currentTarget.value = "";
+              setPendingUpload(undefined);
+              setSelection(nextFile ? { file: nextFile } : undefined);
+            }}
           />
         </div>
-        <div className="mb-4">
-          <Input
-            type="text"
-            name="sha256"
-            label={t("firmwareUpgrade.shaInput")}
-          />
-        </div>
+        {file && (
+          <div className="mb-4 text-sm" role="status">
+            {checksum ? (
+              <>
+                <div className="font-semibold">SHA-256</div>
+                <code className="break-all">{checksum}</code>
+              </>
+            ) : checksum === null ? (
+              t("firmwareUpgrade.checksumFailed")
+            ) : (
+              t("firmwareUpgrade.checksumPending")
+            )}
+          </div>
+        )}
         <div>
           <Button
             type="submit"
-            disabled={!admin || firmwareUpdateMutation.isPending || isFlashing}
+            disabled={uploadDisabled}
             isLoading={
               firmwareUpdateMutation.isPending ||
               (isFlashing && flashType === "firmware")
@@ -100,8 +159,8 @@ function FirmwareUpgrade() {
         )}
       </form>
       <ConfirmationModal
-        isOpen={admin && confirmFlashModal}
-        onClose={() => setConfirmFlashModal(false)}
+        isOpen={admin && !!pendingUpload}
+        onClose={() => setPendingUpload(undefined)}
         onConfirm={handleUpload}
         title={t("firmwareUpgrade.flashModalTitle")}
         message={t("firmwareUpgrade.flashModalDescription")}

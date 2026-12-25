@@ -19,6 +19,7 @@ export type PowerTabResponse = Record<
 
 export interface AboutTabResponse {
   boot_mode?: "trial" | "production" | "safe" | "unknown";
+  trial_id?: string | null;
   board_model: string;
   board_revision: string;
   hostname: string;
@@ -51,6 +52,11 @@ export interface InfoTabResponse {
 
 export interface TemperatureResponse {
   cpu_millicelsius: number | null;
+}
+
+export interface FanCurve {
+  enabled: boolean;
+  points: { temperature_c: number; pwm_percent: number }[];
 }
 
 interface CoolingDevice {
@@ -235,6 +241,21 @@ export function useCoolingDevicesQuery() {
         },
       });
       return response.data.response[0].result;
+    },
+  });
+}
+
+export function useFanCurveQuery() {
+  const api = useAxiosWithAuth();
+  return useQuery({
+    queryKey: ["fanCurve"],
+    retry: false,
+    queryFn: async ({ signal }) => {
+      const { data } = await api.get<FanCurve | null>("/bmc/fan", {
+        signal,
+        timeout: 2500,
+      });
+      return data;
     },
   });
 }

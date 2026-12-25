@@ -16,6 +16,8 @@ Das Ergebnis liegt unter `dist/TP2-Monorepo/TP2-v2.4.0-Uboot2024-Thermal-TEST-*.
 Die Firmware-Version stammt aus [tp2bmc/VERSION](tp2bmc/VERSION).
 
 Vor dem Upload den [Teststart und die Rückfallversion prüfen](webui/kernel/TEST.md).
+Nach dem Start die [serielle Konsole jedes belegten Slots prüfen](docs/uart/README.md#nach-einem-firmwarewechsel-prüfen).
+Der neue `bmcd` konfiguriert die Node-UARTs beim Öffnen automatisch erneut.
 Nach dem Booten lässt sich die CPU-Temperatur des BMC per SSH auslesen.
 Die Nummer der Thermal-Zone kann sich ändern.
 
@@ -82,6 +84,22 @@ Teststart** bezeichnet das noch nicht übernommene `rootfs_new`.
 **Produktivbetrieb** bezeichnet das aktive `rootfs`, unabhängig vom Dateinamen
 des installierten Images. Ein vorhandenes inaktives `rootfs_new` allein ist
 kein Teststart. Der alte Link `/about` führt zu den Systemeinstellungen.
+
+### Laufende Test-Firmware dauerhaft übernehmen
+
+Nach einem erfolgreichen Test als `turing` oder `root` unter **Einstellungen →
+System → Über → Startmodus** auf **Dauerhaft übernehmen** klicken.
+Der gleiche Button steht unter **Einstellungen → Firmware-Upgrade**.
+Im Dialog die Version prüfen und die Übernahme bestätigen. Der BMC wechselt
+ohne Neustart auf **Produktivbetrieb**. Die Nodes laufen weiter.
+
+Der BMC benennt das aktive `rootfs_new` in `rootfs` und die bisherige
+Firmware in `rootfs_prev` um. Der automatische Rückfall beim nächsten
+Neustart entfällt. Ein späterer Upload kann `rootfs_prev` löschen.
+Bei unklarer Rückmeldung zuerst den Startmodus neu laden und prüfen.
+Ältere Images ohne diese Funktion erhalten den Button erst mit einem Update.
+Um eine bereits laufende ältere Testversion zu behalten, vor einem neuen
+Upload die Übernahme nach ihrer eigenen Testanleitung abschließen.
 
 ### Wenn der Upload mit „No space left on device“ abbricht
 

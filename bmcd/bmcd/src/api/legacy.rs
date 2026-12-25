@@ -150,6 +150,7 @@ pub fn config(cfg: &mut web::ServiceConfig) {
             )
             .route(web::get().to(api_entry)),
     )
+    .service(super::firmware::confirm_trial)
     .service(handle_file_upload)
     .service(cancel_file_upload)
     .service(backup_handler);
@@ -341,37 +342,6 @@ fn boot_mode(cmdline: &str, volume: Option<&str>) -> &'static str {
     }
 }
 
-async fn current_boot_mode() -> &'static str {
-    let cmdline = tokio::fs::read_to_string("/proc/cmdline")
-        .await
-        .unwrap_or_default();
-    // /mnt/rom is the read-only lower filesystem after /sbin/preinit pivots.
-    let mounts = tokio::fs::read_to_string("/proc/self/mountinfo")
-        .await
-        .unwrap_or_default();
-    let device = mounts.lines().find_map(|line| {
-        let mut fields = line.split_ascii_whitespace();
-        let dev = fields.nth(2)?;
-        (fields.nth(1)? == "/mnt/rom" && line.contains(" - erofs ")).then_some(dev)
-    });
-    if let Some(device) = device {
-        if let Ok(path) = tokio::fs::read_link(format!("/sys/dev/block/{device}")).await {
-            if let Some(id) = path
-                .file_name()
-                .and_then(|n| n.to_str())
-                .and_then(|n| n.strip_prefix("ubiblock"))
-            {
-                if let Ok(name) =
-                    tokio::fs::read_to_string(format!("/sys/class/ubi/ubi{id}/name")).await
-                {
-                    return boot_mode(&cmdline, Some(name.trim()));
-                }
-            }
-        }
-    }
-    boot_mode(&cmdline, None)
-}
-
 fn about_body(
     fields: &OsReleaseFields,
     hostname: &str,
@@ -407,15 +377,23 @@ async fn get_about() -> impl Into<LegacyResponse> {
     let hostname = read_hostname().await.unwrap_or_default();
     let (board_model, board_revision) = read_board_model().await.unwrap_or_default();
 
-    about_body(
+    let boot = web::block(|| super::firmware::Boot::inspect(Path::new("/")))
+        .await
+        .ok();
+    let mode = boot
+        .as_ref()
+        .map_or("unknown", |b| boot_mode(&b.cmdline, b.volume.as_deref()));
+    let mut body = about_body(
         &fields,
         &hostname,
         &board_model,
         &board_revision,
         env!("CARGO_PKG_VERSION"),
         build_time::build_time_utc!("%Y-%m-%d %H:%M:%S-00:00"),
-        current_boot_mode().await,
-    )
+        mode,
+    );
+    body["trial_id"] = json!(boot.and_then(|b| b.trial_id));
+    body
 }
 
 async fn get_temperature(thermal: &Path) -> serde_json::Value {

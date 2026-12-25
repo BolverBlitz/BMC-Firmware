@@ -39,6 +39,9 @@ use tokio_util::sync::CancellationToken;
 const BLOCK_WRITE_SIZE: usize = BLOCK_READ_SIZE; // 512Kib
 const BLOCK_READ_SIZE: usize = 524288; // 512Kib
 
+// Child processes can outlive cancellation of the HTTP request or upload worker.
+pub(crate) static UBI_UPDATE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 // Contains collection of functions that execute some business flow in relation
 // to file transfers in the BMC. See `flash_node` and `os_update`.
 pub struct UpgradeWorker {
@@ -204,8 +207,13 @@ impl UpgradeWorker {
         }
 
         // Keep the image alive until the child exits even if our task is aborted.
-        let success =
-            spawn_blocking(move || updater.arg(staging.path().join(file_name)).status()).await??;
+        let success = spawn_blocking(move || {
+            let _guard = UBI_UPDATE
+                .try_lock()
+                .map_err(|_| Error::other("Firmware update in progress"))?;
+            updater.arg(staging.path().join(file_name)).status()
+        })
+        .await??;
         if !success.success() {
             bail!("failed firmware upgrade ({})", success);
         }

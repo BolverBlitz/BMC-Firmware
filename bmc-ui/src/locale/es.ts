@@ -203,6 +203,18 @@ const translations = {
     ariaStorageUtilization: "Utilización de almacenamiento",
     backupButton: "Respaldar Datos de Usuario",
     fanControl: "Control de Ventilador",
+    fanCurve: "Curva del ventilador",
+    fanAutomatic: "Control automático del ventilador",
+    fanCurveDescription:
+      "El BMC interpola entre los puntos y redondea al siguiente nivel PWM disponible. A partir de 85 °C o si falla el sensor, el ventilador funciona al máximo.",
+    fanCurveTemperature: "Temperatura (°C)",
+    fanCurvePwm: "PWM (%)",
+    fanCurveAdd: "Añadir punto",
+    fanCurveRemove: "Eliminar último punto",
+    fanCurveSave: "Guardar curva",
+    fanCurveInvalid:
+      "Introduce temperaturas crecientes de 0 a 85 °C y valores PWM de 0 a 100 % que se mantengan o aumenten.",
+    fanCurveError: "No se pudo guardar la curva del ventilador.",
     bmcTemperature: "Temperatura del BMC",
     temperatureUnavailable: "No disponible",
     temperatureHigh: "Alta",
@@ -274,7 +286,9 @@ const translations = {
   firmwareUpgrade: {
     header: "Actualizar firmware BMC",
     fileInput: "Archivo .tpu (remoto o local):",
-    shaInput: "SHA-256 (opcional):",
+    checksumPending: "Calculando SHA-256…",
+    checksumFailed:
+      "No se pudo calcular SHA-256. Selecciona el archivo de nuevo.",
     submitButton: "Actualizar",
     ariaProgress: "Progreso de actualización de firmware",
     flashModalTitle: "¿Actualizar firmware?",
@@ -313,6 +327,12 @@ const translations = {
   about: {
     bootMode: "Modo de arranque",
     trial: "Arranque de prueba temporal",
+    keepTrial: "Conservar firmware",
+    keepTrialTitle: "¿Conservar el firmware de prueba?",
+    keepTrialDescription:
+      "El BMC arrancará con el firmware actual v{{version}}. Se conservará la versión anterior. No es necesario reiniciar.",
+    trialSaved: "Firmware de prueba guardado como permanente",
+    trialFailed: "No se pudo confirmar. Compruebe el modo de arranque.",
     production: "Producción",
     safe: "Modo seguro",
     unknownBoot: "Desconocido",

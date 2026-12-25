@@ -15,6 +15,8 @@ use bytes::Bytes;
 use circular_buffer::CircularBuffer;
 use futures::StreamExt;
 use futures::{Sink, SinkExt, Stream};
+#[cfg(target_os = "linux")]
+use nix::sys::termios::{tcgetattr, tcsetattr, InputFlags, SetArg, Termios};
 use serde::Serialize;
 use std::io::{self, ErrorKind, Write};
 use std::sync::Arc;
@@ -35,6 +37,48 @@ use crate::utils::{string_from_utf16, string_from_utf32};
 type RingBuffer = CircularBuffer<OUTPUT_BUF_SIZE, u8>;
 
 const OUTPUT_BUF_SIZE: usize = 16 * 1024;
+
+#[cfg(target_os = "linux")]
+fn serial_fd(port: &tokio_serial::SerialStream) -> std::os::fd::BorrowedFd<'_> {
+    use std::os::fd::{AsRawFd, BorrowedFd};
+
+    // SAFETY: the returned borrow cannot outlive the stream that owns the fd.
+    unsafe { BorrowedFd::borrow_raw(port.as_raw_fd()) }
+}
+
+#[cfg(target_os = "linux")]
+fn reapply_line_settings(port: &tokio_serial::SerialStream) -> io::Result<()> {
+    let fd = serial_fd(port);
+    let original = tcgetattr(fd)?;
+    cycle_inpck(&original, |settings| {
+        tcsetattr(fd, SetArg::TCSANOW, settings)
+    })?;
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn cycle_inpck(
+    original: &Termios,
+    mut apply: impl FnMut(&Termios) -> nix::Result<()>,
+) -> nix::Result<()> {
+    // On the T113 the UART can remain in divisor-latch mode even though
+    // termios reports 8N1. Linux skips identical settings. Toggling INPCK
+    // forces the driver to reprogram the line without changing the wire
+    // format, flushing the tty queue or sending anything to the node.
+    let mut temporary = original.clone();
+    temporary.input_flags.toggle(InputFlags::INPCK);
+    for settings in [&temporary, original] {
+        // A signal during the restore must not leave the temporary flag set.
+        loop {
+            match apply(settings) {
+                Ok(()) => break,
+                Err(nix::errno::Errno::EINTR) => continue,
+                Err(err) => return Err(err),
+            }
+        }
+    }
+    Ok(())
+}
 
 /// A [`Handler`] is an object that controls a single UART connection from the
 /// BMC to a predefined node. It has 2 functions to directly read and write the
@@ -167,6 +211,9 @@ impl Handler {
             .stop_bits(self.stop_bits)
             .open_native_async()?;
 
+        #[cfg(target_os = "linux")]
+        reapply_line_settings(&port)?;
+
         // Disable exclusivity of the port to allow other applications to open it.
         // Not a reason to abort if we can't.
         if let Err(e) = port.set_exclusive(false) {
@@ -270,4 +317,61 @@ pub enum Encoding {
     Utf8,
     Utf16 { little_endian: bool },
     Utf32 { little_endian: bool },
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::{cycle_inpck, reapply_line_settings, serial_fd, tcgetattr, InputFlags};
+    use nix::errno::Errno;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio_serial::{SerialPort, SerialStream};
+
+    #[tokio::test]
+    async fn reprograms_even_when_inpck_is_set_and_retries_interrupted_restore() {
+        let (_master, port) = SerialStream::pair().unwrap();
+        let mut original = tcgetattr(serial_fd(&port)).unwrap();
+        for enabled in [false, true] {
+            original.input_flags.set(InputFlags::INPCK, enabled);
+            let mut writes = Vec::new();
+            cycle_inpck(&original, |settings| {
+                writes.push(settings.clone());
+                if writes.len() == 2 {
+                    return Err(Errno::EINTR);
+                }
+                Ok(())
+            })
+            .unwrap();
+            let mut expected = original.clone();
+            expected.input_flags.set(InputFlags::INPCK, !enabled);
+            assert_eq!(writes, [expected, original.clone(), original.clone()]);
+        }
+    }
+
+    #[tokio::test]
+    async fn reapply_preserves_settings_and_queued_input_without_transmitting() {
+        let (mut master, mut port) = SerialStream::pair().unwrap();
+        for baud in [115_200, 230_400, 123_456] {
+            port.set_baud_rate(baud).unwrap();
+            let fd = serial_fd(&port);
+            let original = tcgetattr(fd).unwrap();
+            master.write_all(b"boot").await.unwrap();
+            tokio::time::timeout(std::time::Duration::from_secs(2), port.readable())
+                .await
+                .unwrap()
+                .unwrap();
+            reapply_line_settings(&port).unwrap();
+            assert_eq!(tcgetattr(fd).unwrap(), original);
+            assert_eq!(port.baud_rate().unwrap(), baud);
+            let mut input = [0; 4];
+            tokio::time::timeout(
+                std::time::Duration::from_secs(2),
+                port.read_exact(&mut input),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+            assert_eq!(&input, b"boot");
+            assert_eq!(master.bytes_to_read().unwrap(), 0);
+        }
+    }
 }

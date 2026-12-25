@@ -65,6 +65,7 @@ describe("bmcd response contracts", () => {
           "board_revision",
           "bmcd_version",
           "boot_mode",
+          "trial_id",
           "buildroot",
           "buildtime",
           "hostname",

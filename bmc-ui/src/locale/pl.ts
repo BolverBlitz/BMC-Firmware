@@ -202,6 +202,18 @@ const translations = {
     ariaStorageUtilization: "Wykorzystanie pamięci",
     backupButton: "Utwórz kopię zapasową",
     fanControl: "Sterowanie wentylatorami",
+    fanCurve: "Krzywa wentylatora",
+    fanAutomatic: "Automatyczne sterowanie wentylatorem",
+    fanCurveDescription:
+      "BMC interpoluje między punktami i zaokrągla w górę do dostępnego poziomu PWM. Od 85 °C lub gdy czujnik jest niedostępny, wentylator działa z pełną prędkością.",
+    fanCurveTemperature: "Temperatura (°C)",
+    fanCurvePwm: "PWM (%)",
+    fanCurveAdd: "Dodaj punkt",
+    fanCurveRemove: "Usuń ostatni punkt",
+    fanCurveSave: "Zapisz krzywą",
+    fanCurveInvalid:
+      "Wprowadź rosnące temperatury od 0 do 85 °C i niemalejące wartości PWM od 0 do 100%.",
+    fanCurveError: "Nie udało się zapisać krzywej wentylatora.",
     bmcTemperature: "Temperatura BMC",
     temperatureUnavailable: "Niedostępna",
     temperatureHigh: "Wysoka",
@@ -272,7 +284,8 @@ const translations = {
   firmwareUpgrade: {
     header: "Aktualizacja oprogramowania BMC",
     fileInput: "Plik .tpu (zdalnie lub lokalnie):",
-    shaInput: "SHA-256 (opcjonalnie):",
+    checksumPending: "Obliczanie SHA-256…",
+    checksumFailed: "Nie udało się obliczyć SHA-256. Wybierz plik ponownie.",
     submitButton: "Aktualizuj",
     ariaProgress: "Postęp aktualizacji oprogramowania",
     flashModalTitle: "Zaktualizować oprogramowanie?",
@@ -311,6 +324,12 @@ const translations = {
   about: {
     bootMode: "Tryb rozruchu",
     trial: "Tymczasowy rozruch testowy",
+    keepTrial: "Zachowaj firmware",
+    keepTrialTitle: "Zachować testową wersję firmware?",
+    keepTrialDescription:
+      "Przy kolejnych uruchomieniach BMC użyje bieżącej wersji v{{version}}. Poprzednia wersja zostanie zachowana. Ponowne uruchomienie nie jest wymagane.",
+    trialSaved: "Zapisano testową wersję firmware na stałe",
+    trialFailed: "Nie potwierdzono zmiany. Sprawdź tryb rozruchu.",
     production: "Tryb produkcyjny",
     safe: "Tryb awaryjny",
     unknownBoot: "Nieznany",

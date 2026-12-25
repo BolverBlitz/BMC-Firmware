@@ -1,3 +1,4 @@
+import { useIsMutating } from "@tanstack/react-query";
 import { createLazyFileRoute } from "@tanstack/react-router";
 import { Suspense, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -19,6 +20,7 @@ function SystemSettings() {
   const { t } = useTranslation();
   const { toast } = useToast();
   const { node_power } = usePermissions();
+  const confirming = useIsMutating({ mutationKey: ["confirmTrial"] }) > 0;
   const [rebootModalOpened, setRebootModalOpened] = useState(false);
   const { mutate: mutateRebootBMC, isPending: rebootPending } =
     useRebootBMCMutation();
@@ -71,7 +73,9 @@ function SystemSettings() {
             variant="destructive"
             onClick={() => setRebootModalOpened(true)}
             isLoading={rebootPending}
-            disabled={!node_power || rebootPending || reloadPending}
+            disabled={
+              !node_power || confirming || rebootPending || reloadPending
+            }
           >
             {t("settings.rebootButton")}
           </Button>
@@ -80,7 +84,7 @@ function SystemSettings() {
             variant="bw"
             onClick={handleReloadBMC}
             isLoading={reloadPending}
-            disabled={rebootPending || reloadPending}
+            disabled={confirming || rebootPending || reloadPending}
           >
             {t("settings.reloadDaemonButton")}
           </Button>

@@ -25,6 +25,7 @@ const state = { uploadDone: false, users: [builtinUser] };
 
 const ABOUT = {
   boot_mode: "trial",
+  trial_id: "test-boot-id",
   board_model: "TuringPi2",
   board_revision: "v2.5.2",
   hostname: "turingpi",

@@ -195,6 +195,18 @@ const translations = {
     ariaStorageUtilization: "Storage utilization",
     backupButton: "Backup User Data",
     fanControl: "Fan Control",
+    fanCurve: "Fan curve",
+    fanAutomatic: "Automatic fan control",
+    fanCurveDescription:
+      "The BMC interpolates between the points and rounds up to the next supported PWM level. At 85 °C or if the sensor is unavailable, the fan runs at full speed.",
+    fanCurveTemperature: "Temperature (°C)",
+    fanCurvePwm: "PWM (%)",
+    fanCurveAdd: "Add point",
+    fanCurveRemove: "Remove last point",
+    fanCurveSave: "Save fan curve",
+    fanCurveInvalid:
+      "Enter increasing temperatures from 0 to 85 °C and PWM values from 0 to 100% in ascending or equal order.",
+    fanCurveError: "The fan curve could not be saved.",
     bmcTemperature: "BMC temperature",
     temperatureUnavailable: "Unavailable",
     temperatureHigh: "High",
@@ -265,7 +277,8 @@ const translations = {
   firmwareUpgrade: {
     header: "Upgrade BMC firmware",
     fileInput: ".tpu file (remote or local):",
-    shaInput: "SHA-256 (optional):",
+    checksumPending: "Calculating SHA-256…",
+    checksumFailed: "Could not calculate SHA-256. Select the file again.",
     submitButton: "Upgrade",
     ariaProgress: "Firmware upgrade progress",
     flashModalTitle: "Upgrade Firmware?",
@@ -304,6 +317,12 @@ const translations = {
   about: {
     bootMode: "Boot mode",
     trial: "Temporary test boot",
+    keepTrial: "Keep firmware",
+    keepTrialTitle: "Keep this trial firmware?",
+    keepTrialDescription:
+      "The BMC will use the running firmware v{{version}} for future boots. The previous firmware is retained. No reboot is required.",
+    trialSaved: "Trial firmware is now permanent",
+    trialFailed: "Confirmation failed. Check the boot mode.",
     production: "Production",
     safe: "Safe mode",
     unknownBoot: "Unknown",

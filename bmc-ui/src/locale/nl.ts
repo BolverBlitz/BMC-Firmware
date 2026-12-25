@@ -203,6 +203,18 @@ const translations = {
     ariaStorageUtilization: "Opslaggebruik",
     backupButton: "Back-up gebruikersgegevens",
     fanControl: "Ventilatorregeling",
+    fanCurve: "Ventilatorcurve",
+    fanAutomatic: "Automatische ventilatorregeling",
+    fanCurveDescription:
+      "De BMC interpoleert tussen de punten en rondt naar boven af op het eerstvolgende beschikbare PWM-niveau. Vanaf 85 °C of als de sensor uitvalt, draait de ventilator op volle snelheid.",
+    fanCurveTemperature: "Temperatuur (°C)",
+    fanCurvePwm: "PWM (%)",
+    fanCurveAdd: "Punt toevoegen",
+    fanCurveRemove: "Laatste punt verwijderen",
+    fanCurveSave: "Ventilatorcurve opslaan",
+    fanCurveInvalid:
+      "Voer stijgende temperaturen in van 0 tot 85 °C en gelijkblijvende of stijgende PWM-waarden van 0 tot 100%.",
+    fanCurveError: "De ventilatorcurve kon niet worden opgeslagen.",
     bmcTemperature: "BMC-temperatuur",
     temperatureUnavailable: "Niet beschikbaar",
     temperatureHigh: "Hoog",
@@ -273,7 +285,9 @@ const translations = {
   firmwareUpgrade: {
     header: "BMC-firmware upgraden",
     fileInput: ".tpu-bestand (extern of lokaal):",
-    shaInput: "SHA-256 (optioneel):",
+    checksumPending: "SHA-256 wordt berekend…",
+    checksumFailed:
+      "SHA-256 kon niet worden berekend. Selecteer het bestand opnieuw.",
     submitButton: "Upgraden",
     ariaProgress: "Voortgang firmware-upgrade",
     flashModalTitle: "Firmware upgraden?",
@@ -312,6 +326,12 @@ const translations = {
   about: {
     bootMode: "Opstartmodus",
     trial: "Tijdelijke teststart",
+    keepTrial: "Firmware behouden",
+    keepTrialTitle: "Testfirmware behouden?",
+    keepTrialDescription:
+      "De BMC start voortaan met de huidige firmware v{{version}}. De vorige versie blijft bewaard. Opnieuw opstarten is niet nodig.",
+    trialSaved: "Testfirmware definitief ingesteld",
+    trialFailed: "Bevestiging mislukt. Controleer de opstartmodus.",
     production: "Productie",
     safe: "Veilige modus",
     unknownBoot: "Onbekend",

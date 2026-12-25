@@ -57,7 +57,7 @@ impl SerialConnections {
             );
 
             if let Err(e) = handler.run() {
-                error!("handler run error: {}", e);
+                error!("Failed to start node {} UART ({}): {}", i + 1, paths[i], e);
             }
 
             Mutex::new(handler)

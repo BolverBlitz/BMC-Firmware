@@ -812,6 +812,8 @@ The BMC runs **without** an SD card. When a card is present, [`S05sd-logs`](tp2b
 
 ##### UART pins (`serialN` aliases)
 
+For a connected web console with no output, see [UART diagnosis and recovery (German)](docs/uart/README.md).
+
 Mux lives in **`arch/arm/boot/dts/allwinner/sun8i-t113s.dtsi`** for the **pinned
 kernel** ([Versions defined in this repository](#versions-defined-in-this-repository)).
 Use a checkout under **`output/build/linux-<version>/`** and grep

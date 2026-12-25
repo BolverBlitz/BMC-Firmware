@@ -118,6 +118,16 @@ without a reboot. Explicit safe mode overrides the volume. If sysfs is unavailab
 the daemon falls back to the initial boot arguments. A version string or an
 inactive volume named `rootfs_new` is insufficient to identify a trial boot.
 
+For a verified `tp2trial` boot, the same response includes a nonempty
+`trial_id` tied to the current boot. An authenticated `turing` or `root`
+session can send `POST /api/bmc/firmware/confirm` with JSON
+`{"trial_id":"<value from about>"}`. The daemon checks the live EROFS
+mount and UBI state again, renames the running and previous firmware in one
+operation, and returns `{"boot_mode":"production"}` only after verifying
+both names. The operation does not reboot. A stale ID, an active transfer,
+missing primary or existing `rootfs_prev` causes HTTP 409. Refresh the boot
+mode before retrying after an uncertain result.
+
 ## Testing
 
 `cargo test` covers the daemon logic that does not touch the board: the about payload, USB node names, power keys, and firmware-status JSON. It needs Linux, because `gpiod` does not build on macOS. GitHub runs that suite from `.github/workflows/cargo_ci.yml` on every push.

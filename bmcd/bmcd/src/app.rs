@@ -14,6 +14,7 @@
 pub mod bmc_application;
 pub mod bmc_info;
 pub mod cooling_device;
+pub mod fan;
 pub mod event_application;
 pub mod transfer_action;
 pub mod upgrade_worker;

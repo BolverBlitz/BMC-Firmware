@@ -25,6 +25,7 @@ interface ConfirmationModalProps {
   isOpen: boolean;
   onClose: () => void;
   onConfirm: () => void;
+  confirmLabel?: string;
   title: string;
   message: string | React.ReactNode;
 }
@@ -33,6 +34,7 @@ export default function ConfirmationModal({
   isOpen,
   onClose,
   onConfirm,
+  confirmLabel,
   title,
   message,
 }: ConfirmationModalProps) {
@@ -61,7 +63,7 @@ export default function ConfirmationModal({
               {t("ui.cancel")}
             </Button>
             <Button type="button" onClick={onConfirm}>
-              {t("ui.continue")}
+              {confirmLabel ?? t("ui.continue")}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -89,7 +91,7 @@ export default function ConfirmationModal({
             </Button>
           </DrawerClose>
           <Button type="button" size="lg" onClick={onConfirm}>
-            {t("ui.continue")}
+            {confirmLabel ?? t("ui.continue")}
           </Button>
         </DrawerFooter>
       </DrawerContent>

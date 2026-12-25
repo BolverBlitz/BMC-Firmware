@@ -4,6 +4,7 @@ import { Thermometer } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
+import FanCurveControl from "@/components/FanCurveControl";
 import InfoSkeleton from "@/components/skeletons/info";
 import TableItem from "@/components/TableItem";
 import TabView from "@/components/TabView";
@@ -15,6 +16,7 @@ import { useBackupMutation } from "@/lib/api/file";
 import {
   useBmcTemperature,
   useCoolingDevicesQuery,
+  useFanCurveQuery,
   useInfoTabData,
 } from "@/lib/api/get";
 import {
@@ -92,15 +94,13 @@ function Info() {
   const permissions = usePermissions();
   const { data } = useInfoTabData();
   const { data: coolingDevices } = useCoolingDevicesQuery();
-  const [coolingDeviceSpeeds, setCoolingDeviceSpeeds] = useState(
-    coolingDevices.reduce(
-      (acc, device) => {
-        acc[device.device] = device.speed;
-        return acc;
-      },
-      {} as Record<string, number>
-    )
+  const { data: fanCurve } = useFanCurveQuery();
+  const manualCoolingDevices = coolingDevices.filter(
+    (device) => device.device !== "system fan" || !fanCurve?.enabled
   );
+  const [coolingDeviceSpeeds, setCoolingDeviceSpeeds] = useState<
+    Partial<Record<string, number>>
+  >({});
   const { mutate: mutateResetNetwork, isPending: resetNetworkPending } =
     useNetworkResetMutation();
   const { mutate: mutateCoolingDevices } = useCoolingDeviceMutation();
@@ -199,14 +199,23 @@ function Info() {
 
       <div>
         <div className="flex flex-wrap items-center justify-between gap-3">
-          {coolingDevices.length > 0 && (
+          {(coolingDevices.length > 0 || fanCurve) && (
             <div className="text-lg font-bold">{t("info.fanControl")}</div>
           )}
           <BmcTemperature />
+          {fanCurve && (fanCurve.enabled || permissions.admin) && (
+            <FanCurveControl
+              currentCurve={fanCurve}
+              canConfigure={permissions.admin}
+            />
+          )}
         </div>
-        {coolingDevices.length > 0 && (
+        {manualCoolingDevices.length > 0 && (
           <div className="mt-6 space-y-4">
-            {coolingDevices.map((coolingDevice) => {
+            {manualCoolingDevices.map((coolingDevice) => {
+              const speed =
+                coolingDeviceSpeeds[coolingDevice.device] ??
+                coolingDevice.speed;
               return (
                 <div
                   key={coolingDevice.device}
@@ -218,7 +227,7 @@ function Info() {
                   <div className="flex w-2/4 items-center lg:w-3/4">
                     <Slider
                       className="mr-4 md:mr-0"
-                      defaultValue={[coolingDevice.speed]}
+                      value={[speed]}
                       min={0}
                       max={coolingDevice.max_speed}
                       onValueChange={(value) =>
@@ -228,19 +237,20 @@ function Info() {
                         }))
                       }
                       onValueCommit={(value) =>
-                        mutateCoolingDevices({
-                          device: coolingDevice.device,
-                          speed: value[0],
-                        })
+                        mutateCoolingDevices(
+                          { device: coolingDevice.device, speed: value[0] },
+                          {
+                            onSettled: () =>
+                              setCoolingDeviceSpeeds((previous) => ({
+                                ...previous,
+                                [coolingDevice.device]: undefined,
+                              })),
+                          }
+                        )
                       }
                     />
                     <div className="flex w-1/5 justify-end font-semibold lg:w-1/12">
-                      {Math.round(
-                        (coolingDeviceSpeeds[coolingDevice.device] /
-                          coolingDevice.max_speed) *
-                          100
-                      )}
-                      %
+                      {Math.round((speed / coolingDevice.max_speed) * 100)}%
                     </div>
                   </div>
                 </div>

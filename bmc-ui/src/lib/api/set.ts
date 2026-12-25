@@ -1,6 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 
 import { useAxiosWithAuth } from "./_core";
+import { type FanCurve } from "./get";
 import { type APIResponse } from "./types";
 
 interface LoginResponse {
@@ -8,6 +9,26 @@ interface LoginResponse {
   description: string;
   name: string;
   username: string;
+}
+
+export function useConfirmTrialMutation() {
+  const api = useAxiosWithAuth();
+  const client = useQueryClient();
+  return useMutation({
+    mutationKey: ["confirmTrial"],
+    retry: false,
+    networkMode: "always",
+    mutationFn: async (trial_id: string) => {
+      const { data } = await api.post<{ boot_mode: string }>(
+        "/bmc/firmware/confirm",
+        { trial_id },
+        { timeout: 15000 }
+      );
+      if (data.boot_mode !== "production")
+        throw new Error("Unverified boot mode");
+    },
+    onSettled: () => client.invalidateQueries({ queryKey: ["aboutTabData"] }),
+  });
 }
 
 export function useLoginMutation() {
@@ -198,8 +219,22 @@ export function useCoolingDeviceMutation() {
       });
       return response.data.response[0].result;
     },
-    onSettled: () => {
-      void queryClient.invalidateQueries({ queryKey: ["coolingDevices"] });
+    onSettled: () =>
+      queryClient.invalidateQueries({ queryKey: ["coolingDevices"] }),
+  });
+}
+
+export function useFanCurveMutation() {
+  const api = useAxiosWithAuth();
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (curve: FanCurve) => {
+      await api.put("/bmc/fan", curve, { timeout: 5000 });
+    },
+    onSuccess: async (_data, curve) => {
+      await queryClient.cancelQueries({ queryKey: ["fanCurve"] });
+      queryClient.setQueryData(["fanCurve"], curve);
+      await queryClient.invalidateQueries({ queryKey: ["coolingDevices"] });
     },
   });
 }

@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 import { expect, type Page, test } from "@playwright/test";
 
 const MOCK = "http://127.0.0.1:18788";
@@ -74,6 +76,54 @@ test("a missing BMC sensor is visible without a fan on mobile", async ({
   await expect(page.getByRole("slider")).toHaveCount(0);
 });
 
+test("the fan curve replaces manual PWM control when enabled", async ({
+  page,
+}) => {
+  let curve = {
+    enabled: false,
+    points: [
+      { temperature_c: 35, pwm_percent: 25 },
+      { temperature_c: 50, pwm_percent: 40 },
+    ],
+  };
+  await page.route("**/api/bmc/fan", async (route) => {
+    if (route.request().method() === "PUT") {
+      curve = route.request().postDataJSON() as typeof curve;
+      await route.fulfill({ status: 204 });
+    } else {
+      await route.fulfill({ json: curve });
+    }
+  });
+  await page.route("**/api/bmc?*type=cooling*", (route) =>
+    route.fulfill({
+      json: {
+        response: [
+          { result: [{ device: "system fan", speed: 3, max_speed: 6 }] },
+        ],
+      },
+    })
+  );
+  await page.goto("/info");
+  await expect(page.getByRole("slider")).toBeVisible();
+  await page.getByRole("button", { name: "Fan curve", exact: true }).click();
+  await page.getByRole("checkbox", { name: "Automatic fan control" }).check();
+  await page.getByRole("spinbutton", { name: "Temperature (°C) 2" }).fill("35");
+  await expect(
+    page.getByRole("button", { name: "Save fan curve" })
+  ).toBeDisabled();
+  await page.getByRole("spinbutton", { name: "Temperature (°C) 2" }).fill("55");
+  await page.getByRole("button", { name: "Save fan curve" }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  expect(curve.enabled).toBe(true);
+  expect(curve.points[1].temperature_c).toBe(55);
+  await expect(page.getByRole("slider")).toHaveCount(0);
+
+  await page.getByRole("button", { name: "Fan curve", exact: true }).click();
+  await page.getByRole("checkbox", { name: "Automatic fan control" }).uncheck();
+  await page.getByRole("button", { name: "Save fan curve" }).click();
+  await expect(page.getByRole("slider")).toBeVisible();
+});
+
 test("USB page preselects the node the BMC reports (BMC-Firmware #164)", async ({
   page,
 }) => {
@@ -128,18 +178,129 @@ test("System shows production and falls back safely for older firmware", async (
   await expect(page.getByText("Unknown", { exact: true })).toBeVisible();
 });
 
+test("keeping the running trial needs confirmation and updates the live boot mode", async ({
+  page,
+}) => {
+  let saved = false;
+  let requests = 0;
+  await page.route("**/api/bmc?*type=about*", async (route) => {
+    const response = await route.fetch();
+    const json = (await response.json()) as {
+      response: { result: { boot_mode: string; trial_id: string | null } }[];
+    };
+    if (saved) {
+      json.response[0].result.boot_mode = "production";
+      json.response[0].result.trial_id = null;
+    }
+    await route.fulfill({ response, json });
+  });
+  await page.route("**/api/bmc/firmware/confirm", async (route) => {
+    expect(route.request().method()).toBe("POST");
+    expect(route.request().postDataJSON()).toEqual({
+      trial_id: "test-boot-id",
+    });
+    requests++;
+    saved = true;
+    await route.fulfill({ json: { boot_mode: "production" } });
+  });
+  await page.goto("/settings");
+  const keep = page
+    .locator("main")
+    .getByRole("button", { name: "Keep firmware" });
+  const dialog = page.getByRole("dialog");
+  await keep.click();
+  await expect(dialog).toContainText("v2.3.4");
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog).toBeHidden();
+  expect(requests).toBe(0);
+  await keep.click();
+  await dialog.getByRole("button", { name: "Keep firmware" }).click();
+  await expect(page.getByText("Production", { exact: true })).toBeVisible();
+  await expect(keep).toHaveCount(0);
+  expect(requests).toBe(1);
+  await page.goto("/settings/firmware");
+  await expect(
+    page.getByRole("button", { name: "Upgrade", exact: true })
+  ).toBeVisible();
+  await expect(keep).toHaveCount(0);
+});
+
+test("firmware page keeps the trial visible on a rejected confirmation", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.route("**/api/bmc/firmware/confirm", (route) =>
+    route.fulfill({ status: 409 })
+  );
+  await page.goto("/settings/firmware");
+  const keep = page
+    .locator("main")
+    .getByRole("button", { name: "Keep firmware" });
+  await keep.click();
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: "Keep firmware" })
+    .click();
+  await expect(page.getByText(/Confirmation failed/).first()).toBeVisible();
+  await expect(keep).toBeEnabled();
+  await expect(page.getByText("Temporary test boot")).toBeVisible();
+});
+
+test("node firmware permission alone does not allow confirming a BMC trial", async ({
+  page,
+}) => {
+  await page.route("**/api/bmc/permissions", (route) =>
+    route.fulfill({
+      json: {
+        admin: false,
+        node_firmware: true,
+        node_terminal: true,
+        node_power: true,
+        network: true,
+      },
+    })
+  );
+  await page.goto("/settings");
+  await expect(page.getByText("Temporary test boot")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Keep firmware" })).toHaveCount(
+    0
+  );
+});
+
 test("failed firmware upgrade shows the BMC error (BMC-UI #19)", async ({
   page,
 }) => {
   await page.goto("/firmware-upgrade");
   await expect(page).toHaveURL(/\/settings\/firmware$/);
-  await page.locator('input[name="file"]').setInputFiles({
+  const fileInput = page.locator('input[name="file"]');
+  const firstFile = {
     name: "bmc-test.tpu",
     mimeType: "application/octet-stream",
-    buffer: Buffer.from("fake-firmware"),
+    buffer: Buffer.from("first-firmware"),
+  };
+  await fileInput.setInputFiles(firstFile);
+  await expect(
+    page.getByText(createHash("sha256").update(firstFile.buffer).digest("hex"))
+  ).toBeVisible();
+  await expect(page.getByRole("textbox", { name: /SHA-256/ })).toHaveCount(0);
+
+  const buffer = Buffer.from("fake-firmware");
+  const checksum = createHash("sha256").update(buffer).digest("hex");
+  await fileInput.setInputFiles({ ...firstFile, buffer });
+  await expect(page.getByText(checksum, { exact: true })).toBeVisible();
+
+  const handleRequest = page.waitForRequest((request) => {
+    const url = new URL(request.url());
+    return (
+      url.pathname === "/api/bmc" &&
+      url.searchParams.get("opt") === "set" &&
+      url.searchParams.get("type") === "firmware"
+    );
   });
   await page.getByRole("button", { name: /upgrade/i }).click();
   await page.getByRole("button", { name: /continue/i }).click();
+  const handleUrl = new URL((await handleRequest).url());
+  expect(handleUrl.searchParams.get("sha256")).toBe(checksum);
 
   await expect(
     page.locator("main").getByText("failed os_update (exit status: 255)")

@@ -84,6 +84,7 @@ async fn main() -> anyhow::Result<()> {
     );
 
     run_event_listener(bmc.clone().into_inner())?;
+    bmc.clone().into_inner().start_fan_curve();
 
     switch::links::restore();
     switch::start_sampler();
@@ -102,6 +103,7 @@ async fn main() -> anyhow::Result<()> {
                     .configure(serial_config)
                     .configure(switch::routes)
                     .configure(api::users::routes)
+                    .configure(api::fan::routes)
                     // Legacy API
                     .configure(legacy::config),
             )

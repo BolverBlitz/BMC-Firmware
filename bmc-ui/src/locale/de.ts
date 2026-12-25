@@ -210,6 +210,18 @@ const translations = {
     ariaStorageUtilization: "Speicherauslastung",
     backupButton: "Benutzerdaten sichern",
     fanControl: "Lüftersteuerung",
+    fanCurve: "Lüfterkurve",
+    fanAutomatic: "Automatische Lüftersteuerung",
+    fanCurveDescription:
+      "Der BMC interpoliert zwischen den Punkten und rundet auf die nächste verfügbare PWM-Stufe auf. Ab 85 °C oder bei fehlendem Temperaturwert läuft der Lüfter mit voller Leistung.",
+    fanCurveTemperature: "Temperatur (°C)",
+    fanCurvePwm: "PWM (%)",
+    fanCurveAdd: "Punkt hinzufügen",
+    fanCurveRemove: "Letzten Punkt entfernen",
+    fanCurveSave: "Lüfterkurve speichern",
+    fanCurveInvalid:
+      "Gib steigende Temperaturen von 0 bis 85 °C und gleichbleibende oder steigende PWM-Werte von 0 bis 100 % ein.",
+    fanCurveError: "Die Lüfterkurve konnte nicht gespeichert werden.",
     bmcTemperature: "BMC-Temperatur",
     temperatureUnavailable: "Nicht verfügbar",
     temperatureHigh: "Hoch",
@@ -282,7 +294,9 @@ const translations = {
   firmwareUpgrade: {
     header: "BMC-Firmware aktualisieren",
     fileInput: ".tpu-Datei (Remote oder lokal):",
-    shaInput: "SHA-256 (optional):",
+    checksumPending: "SHA-256 wird berechnet …",
+    checksumFailed:
+      "SHA-256 konnte nicht berechnet werden. Wähle die Datei erneut aus.",
     submitButton: "Aktualisieren",
     ariaProgress: "Fortschritt der Firmware-Aktualisierung",
     flashModalTitle: "Firmware aktualisieren?",
@@ -323,6 +337,12 @@ const translations = {
   about: {
     bootMode: "Startmodus",
     trial: "Temporärer Teststart",
+    keepTrial: "Dauerhaft übernehmen",
+    keepTrialTitle: "Test-Firmware dauerhaft übernehmen?",
+    keepTrialDescription:
+      "Der BMC startet künftig mit der aktuell laufenden Firmware v{{version}}. Die bisherige Firmware bleibt als Vorgängerversion erhalten. Ein Neustart ist nicht erforderlich.",
+    trialSaved: "Test-Firmware dauerhaft übernommen",
+    trialFailed: "Übernahme nicht bestätigt. Bitte prüfen Sie den Startmodus.",
     production: "Produktivbetrieb",
     safe: "Abgesicherter Modus",
     unknownBoot: "Unbekannt",

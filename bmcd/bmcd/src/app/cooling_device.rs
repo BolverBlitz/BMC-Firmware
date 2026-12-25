@@ -14,8 +14,12 @@
 
 use anyhow::{anyhow, bail};
 use serde::Serialize;
-use std::{ffi::c_ulong, fs, io, path::Path};
-use tracing::{instrument, warn};
+use std::{ffi::c_ulong, path::Path};
+use tracing::instrument;
+
+use super::fan::pwm_cooling_device;
+
+pub const SYSTEM_FAN: &str = "system fan";
 
 #[derive(Debug, Serialize)]
 pub struct CoolingDevice {
@@ -26,6 +30,7 @@ pub struct CoolingDevice {
 
 pub async fn get_cooling_state() -> Vec<CoolingDevice> {
     let mut result = Vec::new();
+    let system_fan = pwm_cooling_device().await;
 
     if let Ok(mut dir) = tokio::fs::read_dir("/sys/class/thermal").await {
         while let Some(device) = dir.next_entry().await.unwrap_or(None) {
@@ -35,8 +40,8 @@ pub async fn get_cooling_state() -> Vec<CoolingDevice> {
             }
 
             let device_path = device.path();
-            if let Some(name) = is_system_fan(&device_path).map(|n| n.replace('-', " ")) {
-                device_name = name;
+            if system_fan.as_ref() == Some(&device_path) {
+                device_name = SYSTEM_FAN.to_string();
             }
 
             let cur_state_path = device_path.join("cur_state");
@@ -69,49 +74,15 @@ pub async fn get_cooling_state() -> Vec<CoolingDevice> {
     result
 }
 
-#[instrument(level = "debug", ret)]
-fn is_system_fan(dev_path: &Path) -> Option<String> {
-    let typ = std::fs::read_to_string(dev_path.join("type")).ok()?;
-    if typ.trim() == "pwm-fan" {
-        let pwm_fan_nodes = get_pwm_fan_nodes().ok()?;
-        if pwm_fan_nodes.len() > 1 {
-            warn!("more as one pwm-fan device detected, selecting first for system_fan");
-        }
-        return pwm_fan_nodes.first().cloned();
-    }
-    None
-}
-
-#[instrument(level = "debug", ret)]
-fn get_pwm_fan_nodes() -> io::Result<Vec<String>> {
-    let mut nodes = Vec::new();
-
-    for entry in fs::read_dir("/sys/bus/platform/drivers/pwm-fan")? {
-        let entry = entry?;
-        let path = entry.path();
-
-        if path.is_dir() {
-            if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
-                nodes.push(name.to_string());
-            }
-        }
-    }
-
-    Ok(nodes)
-}
-
 #[instrument(err)]
 pub async fn set_cooling_state(device: &str, speed: &c_ulong) -> anyhow::Result<()> {
-    // quick and dirty workaround
-    let dev_name = if device == "system fan" {
-        "cooling_device0"
+    let device_path = if device == SYSTEM_FAN {
+        pwm_cooling_device()
+            .await
+            .ok_or_else(|| anyhow!("system fan cooling device not found"))?
     } else {
-        device
+        Path::new("/sys/class/thermal").join(device)
     };
-
-    let device_path = Path::new("/sys/class/thermal")
-        .join(dev_name)
-        .join("cur_state");
 
     let devices = get_cooling_state().await;
     let device = devices
@@ -127,6 +98,6 @@ pub async fn set_cooling_state(device: &str, speed: &c_ulong) -> anyhow::Result<
         );
     }
 
-    tokio::fs::write(device_path, speed.to_string()).await?;
+    tokio::fs::write(device_path.join("cur_state"), speed.to_string()).await?;
     Ok(())
 }

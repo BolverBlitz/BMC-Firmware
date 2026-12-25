@@ -8,6 +8,7 @@ import zh from "javascript-time-ago/locale/zh";
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 
+import ConfirmTrial from "@/components/ConfirmTrial";
 import TableItem from "@/components/TableItem";
 import { useAboutTabData } from "@/lib/api/get";
 
@@ -25,7 +26,7 @@ export default function SystemAbout() {
     t,
     i18n: { language },
   } = useTranslation();
-  const { data } = useAboutTabData(true);
+  const { data, isError } = useAboutTabData(true);
   const revision = data.board_revision.trim().replace(/^v+/i, "");
 
   const timeAgo = useMemo(() => new TimeAgo(language), [language]);
@@ -37,21 +38,24 @@ export default function SystemAbout() {
       </h3>
       <dl className="flex flex-col">
         <TableItem term={t("about.bootMode")}>
-          <span
-            className={
-              data.boot_mode === "trial"
-                ? "font-semibold text-amber-800 dark:text-amber-300"
-                : "font-semibold"
-            }
-          >
-            {data.boot_mode === "trial"
-              ? t("about.trial")
-              : data.boot_mode === "production"
-                ? t("about.production")
-                : data.boot_mode === "safe"
-                  ? t("about.safe")
-                  : t("about.unknownBoot")}
-          </span>
+          <div className="flex flex-wrap items-center justify-end gap-3 lg:justify-start">
+            <span
+              className={
+                data.boot_mode === "trial"
+                  ? "font-semibold text-amber-800 dark:text-amber-300"
+                  : "font-semibold"
+              }
+            >
+              {data.boot_mode === "trial"
+                ? t("about.trial")
+                : data.boot_mode === "production"
+                  ? t("about.production")
+                  : data.boot_mode === "safe"
+                    ? t("about.safe")
+                    : t("about.unknownBoot")}
+            </span>
+            {!isError && <ConfirmTrial data={data} />}
+          </div>
         </TableItem>
         <TableItem term={t("about.boardModel")}>
           {data.board_model}

@@ -8,6 +8,7 @@
  */
 import type {
   AboutTabResponse,
+  FanCurve,
   FlashStatus,
   PowerTabResponse,
   TemperatureResponse,
@@ -19,6 +20,16 @@ import type { BmcUser, CurrentPermissions } from "@/lib/api/users";
 export const temperatureFixture = {
   cpu_millicelsius: 48500,
 } satisfies TemperatureResponse;
+
+export const fanCurveFixture = {
+  enabled: false,
+  points: [
+    { temperature_c: 35, pwm_percent: 25 },
+    { temperature_c: 50, pwm_percent: 40 },
+    { temperature_c: 65, pwm_percent: 65 },
+    { temperature_c: 80, pwm_percent: 100 },
+  ],
+} satisfies FanCurve;
 
 /** GET /api/bmc/switch during a trial, before the links have renegotiated. */
 export const switchFixture = {
@@ -86,6 +97,7 @@ export const passwordOnlyUsersFixture = [
 /** `get_about`, legacy.rs ~L266-L296. `version` is os-release VERSION (firmware). */
 export const aboutFixture = {
   boot_mode: "trial",
+  trial_id: "test-boot-id",
   board_model: "Turing RK1 / Turing Pi 2.5",
   board_revision: "1.0",
   hostname: "turingpi",

@@ -188,6 +188,18 @@ const translations = {
     ariaStorageUtilization: "存储使用率",
     backupButton: "备份用户数据",
     fanControl: "风扇控制",
+    fanCurve: "风扇曲线",
+    fanAutomatic: "自动风扇控制",
+    fanCurveDescription:
+      "BMC 在各点之间插值，并向上取整到下一档可用的 PWM。温度达到 85 °C 或无法读取温度时，风扇全速运转。",
+    fanCurveTemperature: "温度 (°C)",
+    fanCurvePwm: "PWM (%)",
+    fanCurveAdd: "添加控制点",
+    fanCurveRemove: "删除最后一个控制点",
+    fanCurveSave: "保存风扇曲线",
+    fanCurveInvalid:
+      "请输入 0 至 85 °C 的递增温度和 0 至 100% 的非递减 PWM 值。",
+    fanCurveError: "无法保存风扇曲线。",
     bmcTemperature: "BMC 温度",
     temperatureUnavailable: "不可用",
     temperatureHigh: "偏高",
@@ -256,7 +268,8 @@ const translations = {
   firmwareUpgrade: {
     header: "升级 BMC 固件",
     fileInput: ".tpu 文件（远程或本地）：",
-    shaInput: "SHA-256（可选）：",
+    checksumPending: "正在计算 SHA-256…",
+    checksumFailed: "无法计算 SHA-256。请重新选择文件。",
     submitButton: "升级",
     ariaProgress: "固件升级进度",
     flashModalTitle: "升级固件？",
@@ -293,6 +306,12 @@ const translations = {
   about: {
     bootMode: "启动模式",
     trial: "临时测试启动",
+    keepTrial: "永久使用此固件",
+    keepTrialTitle: "永久使用测试固件？",
+    keepTrialDescription:
+      "BMC 今后将使用当前运行的固件 v{{version}} 启动，原固件将作为上一版本保留。无需重启。",
+    trialSaved: "已将测试固件设为默认启动固件",
+    trialFailed: "未能确认更改。请检查启动模式。",
     production: "生产模式",
     safe: "安全模式",
     unknownBoot: "未知",
