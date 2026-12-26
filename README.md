@@ -513,7 +513,8 @@ FDB entries, VLAN/PVID tables, bridge port flags, and **hardware LAG/trunk**
 | **node\* ↔ node\*** on `br0` | Switch ASIC | ~1 Gbit/s |
 | **BMC-originated** traffic (`eth0` / RMII) | CPU port | **≤ ~100 Mbit/s** |
 | **node\* → WAN** flat `br0` (`ge0`/`ge1` on bridge) | Switch ASIC | ~1 Gbit/s per flow |
-| **node\* → WAN** bond profile (`bond0` on `br0`) | Switch ASIC **after patches `net-dsa/0003`–`0005`** | limited by the WAN router (see note) |
+| **node\* → WAN** LACP or static LAG | Switch ASIC **after patches `net-dsa/0003`–`0005`** | limited by the WAN router (see note) |
+| **node\* ↔ LAN** active-backup | Switch ASIC with `net-dsa/0007`, Linux selects the uplink | one Gigabit link, board measurement pending |
 
 Earlier bond-only images programmed LACP + HW LAG but left node→WAN traffic
 **hairpinning through the CPU port** (~94 Mbit/s, with the transfer size
@@ -534,9 +535,7 @@ uplink validation below.
 LACP control frames stay in the kernel bonding driver; data frames hash across
 `ge0`+`ge1` in hardware once the trunk + bridge fixup is active.
 
-Tools: **`ip`** and **`bridge`** from **iproute2** (`BR2_PACKAGE_IPROUTE2`). Not
-available through the Web UI — lab / SSH use only. Changing bridges or bonds **will
-disrupt** the default `br0` uplink until you restore [`interfaces`](tp2bmc/board/tp2bmc/overlay/etc/network/interfaces) or reboot.
+Tools: **`ip`** and **`bridge`** from **iproute2** (`BR2_PACKAGE_IPROUTE2`). Manual bridge or bond changes over SSH can disrupt the `br0` uplink. To test a GE uplink mode with automatic rollback, use **Switch → Ports / VLANs** in the Web UI.
 
 **Inspect topology**
 
@@ -551,9 +550,9 @@ cat /sys/class/net/br0/bridge/vlan_filtering   # expect 1
 
 #### `tp2-net-config` — single-command network mode switching
 
-All four network modes are controlled by **one config file**
+The network modes below use
 [`/etc/tp2/network.conf`](tp2bmc/board/tp2bmc/overlay/etc/tp2/network.conf.example)
-and **one command**:
+and the `tp2-net-config` command.
 
 ```sh
 cp /etc/tp2/network.conf.example /etc/tp2/network.conf
@@ -602,6 +601,53 @@ enable HW LAG offload, LACP delivery to the CPU, and node→WAN ASIC forwarding.
 | OPNsense side | BMC side |
 | ------------- | -------- |
 | LAGG (LACP) on `igb0` + `igb2`, LAN assigned to `lagg0` | `tp2-net-config apply` |
+
+##### Static LAG (`balance-xor`)
+
+For a switch with static link aggregation, group the two ports connected to `ge0`
+and `ge1` into one static LAG. In **Switch → Ports / VLANs**, choose **Static
+LAG (balance-xor)**. Use the same speed setting and VLAN profile on both GE
+ports. Test the change and confirm it within 120 seconds to save it across
+reboots. The bond uses the `layer2+3` transmit hash policy.
+
+For SSH configuration, use `enabled=1` and `mode=balance-xor` in the `[bond]`
+section of `/etc/tp2/network.conf`, then run `tp2-net-config apply`. To check
+the mode and individual link states, run `cat /proc/net/bonding/bond0`.
+
+##### Active-backup
+
+Select **Active Backup** in the switch settings. Use two ordinary switch
+ports on the same network with identical VLAN membership. Leave aggregation
+disabled on the peer. GE0 is primary. With `primary_reselect=failure`, GE1
+remains active after GE0 recovers until GE1 fails.
+
+The [active-backup driver patch](tp2bmc/patches/linux/net-dsa/0007-net-dsa-rtl8365mb-active-backup-offload.patch)
+requires a rebuilt kernel. Linux bonding monitors the links and selects the
+active port. The RTL8370MB applies the bridge state to that port and blocks
+the standby port in hardware. The BMC's own traffic still uses 100 Mbit/s RMII.
+
+For board validation, start with only GE0 connected. Confirm the profile
+before adding GE1 so a rollback to standalone ports cannot create a loop.
+Check `cat /proc/net/bonding/bond0` and look for the driver's
+`active-backup: port` messages for ports 5 and 6. Run `iperf3` in both
+directions between a node and a wired Gigabit LAN host. Compare
+`ip -s link show eth0` on the BMC before and after each transfer. Only the
+active GE port should carry the test stream, with no transfer-sized increase
+on the BMC conduit. Repeat after pulling GE0, reconnecting it, then pulling
+GE1. Check management access, VLAN isolation and ARP on every transition.
+Unplug GE1 before switching back to standalone.
+
+##### Separate uplinks for node groups
+
+In **Switch → Ports / VLANs**, set the GE uplink mode to **Standalone** and
+choose **Split nodes between GE0 and GE1**. The preset assigns Node 1 and 2 to
+GE0 on VLAN 1 and Node 3 and 4 to GE1 on VLAN 30. The ports carry these VLANs
+untagged, and the access VLANs can be edited in the port table.
+
+Test and confirm the configuration over GE0 before connecting GE1. Configure
+the two upstream ports as access ports in separate networks. BMC management
+stays on GE0. Each node group uses its assigned cable, so a link failure
+disconnects that group. Unplug GE1 before testing a return to a shared network.
 
 ##### Mode 3 — VLAN per-node, flat uplink
 
@@ -664,11 +710,13 @@ traffic stays on VLAN 1.
 5. Configures IP addressing (DHCP / static / none)
 6. Writes matching `interfaces.d/` profile for reboot persistence
 
-**VLAN + bond caveat:** VLAN/PVID offload applies to DSA ports (`node*`, and
+**VLAN + hash trunk caveat:** VLAN/PVID offload applies to DSA ports (`node*`, and
 `ge0`/`ge1` when direct `br0` members). With `bond0` on `br0`, `ge0`/`ge1` are
 bond slaves — not bridge members in ASIC VLAN tables. Node-side access VLANs
 offload in HW, but **egress VLAN tagging across bond0+br0 is not fully
 validated** — prefer flat L2 or keep VLANs on node ports only until extended.
+Active-backup uses normal DSA bridge VLAN events instead of the hash trunk
+fixup. Tagged and native VLANs still need board testing on both uplinks.
 
 ##### Verification after `tp2-net-config apply` (LACP mode)
 

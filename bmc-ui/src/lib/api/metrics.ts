@@ -43,6 +43,7 @@ interface Mac {
   vlan: Count;
 }
 export type Rate = [Count, Count];
+const trendSeconds = 60;
 interface Reading extends Sample {
   trend?: Record<string, Rate[]>;
   history: Record<string, Rate[]>;
@@ -72,24 +73,25 @@ export function measure(data: Sample, before?: Reading): Reading {
     const elapsed = Math.floor(data.uptime) - Math.floor(before?.uptime ?? 0);
     for (const port of data.ports) {
       const key = port.name;
-      const incoming = data.history[key].slice(-60);
+      const incoming = data.history[key].slice(-trendSeconds);
       const old = before?.trend?.[key];
-      const prev = before?.ports.find((p) => p.name === key);
       if (
         !before ||
         !old?.length ||
-        !incoming.length ||
         data.uptime < before.uptime ||
-        before.sample_ms !== data.sample_ms ||
-        prev?.carrier_changes !== port.carrier_changes ||
-        incoming.length < old.length ||
-        elapsed >= incoming.length
+        elapsed >= trendSeconds
       ) {
         trend[key] = incoming;
       } else if (elapsed === 0) {
         trend[key] = old;
       } else {
-        trend[key] = [...old, ...incoming.slice(-elapsed)].slice(-60);
+        // A shorter reply from an older BMC may follow a link transition.
+        const fresh = incoming.slice(-elapsed);
+        const gaps = Array.from(
+          { length: elapsed - fresh.length },
+          (): Rate => [null, null]
+        );
+        trend[key] = [...old, ...gaps, ...fresh].slice(-trendSeconds);
       }
     }
     return { ...data, history: data.history, trend };
@@ -99,21 +101,23 @@ export function measure(data: Sample, before?: Reading): Reading {
   for (const port of data.ports) {
     const old = before?.ports.find((p) => p.name === port.name);
     const delta = data.uptime - (before?.uptime ?? 0);
-    if (
-      !before ||
-      !old ||
-      delta <= 0 ||
-      delta > 30 ||
-      old.carrier_changes !== port.carrier_changes
-    ) {
+    if (!before || !old || delta < 0 || delta > 30) {
       history[port.name] = [];
       continue;
     }
-    const latest: Rate = [
-      rate(old.rx_bytes, port.rx_bytes, delta),
-      rate(old.tx_bytes, port.tx_bytes, delta),
-    ];
-    history[port.name] = [...before.history[port.name].slice(-29), latest];
+    const previous = before.history[port.name] ?? [];
+    if (delta === 0) {
+      history[port.name] = previous;
+      continue;
+    }
+    const latest: Rate =
+      old.carrier_changes === port.carrier_changes
+        ? [
+            rate(old.rx_bytes, port.rx_bytes, delta),
+            rate(old.tx_bytes, port.tx_bytes, delta),
+          ]
+        : [null, null];
+    history[port.name] = [...previous.slice(-29), latest];
   }
   return { ...data, history };
 }

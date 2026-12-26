@@ -4,9 +4,13 @@ import { editRows, flatProfile, readRow } from "./switch";
 describe("VLAN profiles", () => {
   it("round trips all six factory access ports", () =>
     expect(editRows(flatProfile()).map(readRow)).toEqual(flatProfile().ports));
-  it("pins native management VID on both uplinks", () => {
-    for (const i of [4, 5])
-      expect(readRow({ native: "20", trunk: false, tags: "" }, i)).toBeNull();
+  it("allows an alternate untagged VLAN only on GE1 in access mode", () => {
+    expect(readRow({ native: "20", trunk: false, tags: "" }, 4)).toBeNull();
+    expect(readRow({ native: "20", trunk: true, tags: "30" }, 5)).toBeNull();
+    expect(readRow({ native: "30", trunk: false, tags: "" }, 5)).toEqual({
+      native: 30,
+      tags: [],
+    });
   });
   it("parses tags as integers", () =>
     expect(

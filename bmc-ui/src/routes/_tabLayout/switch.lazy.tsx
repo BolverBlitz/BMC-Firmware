@@ -129,15 +129,33 @@ function SwitchTab() {
   };
   const dirty = !!draft && !sameProfile(next, form.base);
   const bond = form.bond ?? "independent";
-  const speedMismatch = bond === "802.3ad" && form.speeds[4] !== form.speeds[5];
+  const speedMismatch =
+    (bond === "802.3ad" || bond === "balance-xor") &&
+    form.speeds[4] !== form.speeds[5];
   const bondInvalid =
     !!form.bond &&
     form.enabled &&
     JSON.stringify(validPorts[4]) !== JSON.stringify(validPorts[5]);
+  const ge1Vlan = validPorts[5]?.native ?? 1;
+  const split = form.enabled && !form.bond && ge1Vlan !== 1;
+  const splitConflict =
+    split && (validPorts[4]?.tags.includes(ge1Vlan) ?? false);
+  const wasSplit = form.base.enabled && form.base.ports[5].native !== 1;
   function edit(i: number, values: Partial<Row>) {
     setDraft({
       ...form,
       rows: form.rows.map((r, j) => (i === j ? { ...r, ...values } : r)),
+    });
+  }
+  function presetSplit() {
+    setDraft({
+      ...form,
+      enabled: true,
+      rows: [1, 1, 30, 30, 1, 30].map((vid) => ({
+        native: String(vid),
+        trunk: false,
+        tags: "",
+      })),
     });
   }
   const pending = data.busy && data.seconds > 1 && !reconnecting;
@@ -289,6 +307,7 @@ function SwitchTab() {
                   <select
                     className={cn(field, "mt-1")}
                     aria-label={t("hardware.bondMode")}
+                    aria-describedby="ge-uplink-warning"
                     disabled={locked}
                     value={bond}
                     onChange={(e) => {
@@ -304,16 +323,22 @@ function SwitchTab() {
                       {t("hardware.independent")}
                     </option>
                     <option value="802.3ad">802.3ad (LACP)</option>
+                    {data.staticLag && (
+                      <option value="balance-xor">
+                        {t("hardware.staticLag")} (balance-xor)
+                      </option>
+                    )}
                     <option value="active-backup">
                       {t("hardware.activeBackup")}
                     </option>
                   </select>
                 </label>
-                {(form.bond ?? form.base.bond) && (
-                  <p className="mt-2 text-sm text-amber-700 dark:text-amber-300">
-                    {t("hardware.bondWarning")}
-                  </p>
-                )}
+                <p
+                  id="ge-uplink-warning"
+                  className="mt-2 text-sm text-amber-700 dark:text-amber-300"
+                >
+                  {t(`hardware.bondWarnings.${bond}`)}
+                </p>
                 {(bondInvalid || speedMismatch) && (
                   <p
                     role="alert"
@@ -326,6 +351,20 @@ function SwitchTab() {
                     )}
                   </p>
                 )}
+              </div>
+            )}
+            {data.splitUplinks && !form.bond && permissions.network && (
+              <div className="border-b border-neutral-200 px-4 py-4 dark:border-neutral-700">
+                <Button
+                  variant="bwSquare"
+                  disabled={locked}
+                  onClick={presetSplit}
+                >
+                  {t("hardware.splitPreset")}
+                </Button>
+                <p className="mt-2 text-sm text-neutral-600 dark:text-neutral-400">
+                  {t("hardware.splitPresetHelp")}
+                </p>
               </div>
             )}
             <div className="hidden grid-cols-[1.05fr_1.35fr_1fr_1fr_1.6fr] gap-4 border-b border-neutral-200 px-4 py-3 text-xs font-semibold text-neutral-500 md:grid dark:border-neutral-700 dark:text-neutral-400">
@@ -438,9 +477,15 @@ function SwitchTab() {
                           aria-label={name + " " + t("hardware.mode")}
                           disabled={disabled}
                           value={row.trunk ? "trunk" : "access"}
-                          onChange={(e) =>
-                            edit(i, { trunk: e.target.value === "trunk" })
-                          }
+                          onChange={(e) => {
+                            const trunk = e.target.value === "trunk";
+                            edit(
+                              i,
+                              i === 5 && trunk
+                                ? { trunk, native: "1" }
+                                : { trunk }
+                            );
+                          }}
                         >
                           <option value="access">Access</option>
                           <option value="trunk">Trunk</option>
@@ -453,7 +498,12 @@ function SwitchTab() {
                         <input
                           aria-label={name + " " + t("hardware.native")}
                           className={field}
-                          disabled={disabled || i >= 4}
+                          disabled={
+                            disabled ||
+                            i === 4 ||
+                            (i === 5 &&
+                              (!data.splitUplinks || !!form.bond || row.trunk))
+                          }
                           inputMode="numeric"
                           maxLength={4}
                           value={row.native}
@@ -484,18 +534,29 @@ function SwitchTab() {
               {t("hardware.invalid")}
             </p>
           )}
+          {splitConflict && (
+            <p role="alert" className="text-sm text-red-700 dark:text-red-300">
+              {t("hardware.splitConflict")}
+            </p>
+          )}
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div className="flex flex-1 basis-80 gap-2 text-sm leading-6 text-neutral-600 dark:text-neutral-400">
               <ShieldCheck size={18} className="mt-1 shrink-0" />
               <div>
                 <p>
                   {t(
-                    form.enabled || data.current?.enabled
-                      ? "hardware.note"
-                      : "hardware.flat"
+                    split
+                      ? "hardware.splitNote"
+                      : wasSplit
+                        ? "hardware.splitExit"
+                        : form.enabled || data.current?.enabled
+                          ? "hardware.note"
+                          : "hardware.flat"
                   )}
                 </p>
-                {data.linkSpeeds && <p>{t("hardware.speedNote")}</p>}
+                {(data.linkSpeeds === true || data.bonding === true) && (
+                  <p>{t("hardware.trialNote")}</p>
+                )}
               </div>
             </div>
             {!data.busy && (
@@ -511,7 +572,12 @@ function SwitchTab() {
                 )}
                 <Button
                   disabled={
-                    locked || invalid || bondInvalid || speedMismatch || !dirty
+                    locked ||
+                    invalid ||
+                    bondInvalid ||
+                    splitConflict ||
+                    speedMismatch ||
+                    !dirty
                   }
                   onClick={() =>
                     void submit(

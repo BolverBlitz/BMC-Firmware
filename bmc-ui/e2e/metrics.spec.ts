@@ -2,6 +2,41 @@ import { expect, test } from "@playwright/test";
 
 test.use({ viewport: { width: 1366, height: 930 }, locale: "de-DE" });
 
+const links = ["node1", "node2", "node3", "node4", "ge0", "ge1"].map(
+  (name, index) => ({
+    name,
+    link: index < 5,
+    speed: index < 5 ? 1000 : null,
+  })
+);
+const ports = links.map((port, index) => ({
+  name: port.name,
+  rx_bytes: 1000 + index,
+  tx_bytes: 2000 + index,
+  rx_packets: 10 + index,
+  tx_packets: index === 1 ? 1234567 : 20 + index,
+  rx_errors: index === 0 ? 4 : 0,
+  tx_errors: index === 0 ? 1 : 0,
+  rx_crc_errors: index === 0 ? 3 : 0,
+  rx_dropped: index === 0 ? 11 : 0,
+  tx_dropped: index === 0 ? 2 : 0,
+  collisions: 0,
+  carrier_changes: 15 + index,
+}));
+const switchStatus = {
+  current: {
+    enabled: false,
+    ports: links.map(() => ({ native: 1, tags: [] })),
+  },
+  links,
+  editable: true,
+  candidate: null,
+  busy: false,
+  seconds: 0,
+  id: "",
+  failed: false,
+};
+
 test.beforeEach(async ({ page }) => {
   await page.addInitScript(() => {
     sessionStorage.setItem("token", "A".repeat(64));
@@ -16,43 +51,8 @@ test.beforeEach(async ({ page }) => {
     await route.fulfill({ json: body });
   });
 
-  const links = ["node1", "node2", "node3", "node4", "ge0", "ge1"].map(
-    (name, index) => ({
-      name,
-      link: index < 5,
-      speed: index < 5 ? 1000 : null,
-    })
-  );
-  const ports = links.map((port, index) => ({
-    name: port.name,
-    rx_bytes: 1000 + index,
-    tx_bytes: 2000 + index,
-    rx_packets: 10 + index,
-    tx_packets: index === 1 ? 1234567 : 20 + index,
-    rx_errors: index === 0 ? 4 : 0,
-    tx_errors: index === 0 ? 1 : 0,
-    rx_crc_errors: index === 0 ? 3 : 0,
-    rx_dropped: index === 0 ? 11 : 0,
-    tx_dropped: index === 0 ? 2 : 0,
-    collisions: 0,
-    carrier_changes: 15 + index,
-  }));
   await page.route("**/api/bmc/switch", async (route) => {
-    await route.fulfill({
-      json: {
-        current: {
-          enabled: false,
-          ports: links.map(() => ({ native: 1, tags: [] })),
-        },
-        links,
-        editable: true,
-        candidate: null,
-        busy: false,
-        seconds: 0,
-        id: "",
-        failed: false,
-      },
-    });
+    await route.fulfill({ json: switchStatus });
   });
   // Node 2 sends 800 Mbit/s to Node 3, independently of GE0.
   const ingress = [0.032, 800, 0, 0.063, 42, 0];
@@ -251,4 +251,66 @@ test("first metrics response includes rates and one minute of history", async ({
   await expect(line).toBeAttached();
   expect((await line.getAttribute("points"))?.split(" ")).toHaveLength(60);
   expect(calls).toBe(1);
+});
+
+test("keeps earlier traffic visible when a port goes down and comes back up", async ({
+  page,
+}) => {
+  let changes = 0;
+  await page.route("**/api/bmc/switch", async (route) => {
+    await route.fulfill({
+      json: {
+        ...switchStatus,
+        links: links.map((port) =>
+          port.name === "node1" && changes === 1
+            ? { ...port, link: false, speed: null }
+            : port
+        ),
+      },
+    });
+  });
+  await page.route("**/api/bmc/switch/metrics", async (route) => {
+    const nodeHistory = [
+      Array.from({ length: 60 }, () => [10, 0]),
+      [],
+      [[12, 0]],
+    ];
+    await route.fulfill({
+      json: {
+        uptime: 100 + changes,
+        history: Object.fromEntries(
+          ports.map(({ name }) => [
+            name,
+            name === "node1" ? nodeHistory[changes] : [[0, 0]],
+          ])
+        ),
+        bond: { mode: "independent", active: "", slaves: [] },
+        ports: ports.map((port) => ({
+          ...port,
+          carrier_changes:
+            port.carrier_changes + (port.name === "node1" ? changes : 0),
+        })),
+      },
+    });
+  });
+
+  await page.goto("/switch");
+  const graph = page.locator("svg polyline").nth(1);
+  const row = graph.locator("../..");
+  const refresh = page.getByRole("button", { name: "Aktualisieren" });
+  await expect(row).toContainText("10,00");
+
+  changes = 1;
+  await refresh.click();
+  await expect(row).toContainText("Kein Link");
+  await expect(graph).toHaveAttribute("points", /^0,(?!36 ).* 118,36$/);
+
+  changes = 2;
+  await refresh.click();
+  await expect(row).toContainText("1000 Mbit/s");
+  await expect(row).toContainText("12,00");
+  await expect(graph).toHaveAttribute(
+    "points",
+    /^0,(?!36 ).* 116,36 118,(?!36$)/
+  );
 });

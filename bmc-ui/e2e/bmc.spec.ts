@@ -17,6 +17,55 @@ test.beforeEach(async ({ request, page }) => {
   await login(page);
 });
 
+test("Settings displays the BMC clock and saves or resets the NTP server", async ({
+  page,
+}) => {
+  await page.goto("/settings");
+  const section = page.getByRole("region", { name: "BMC time" });
+  const clock = section.locator("time");
+  await expect(clock).toContainText("UTC");
+  const initialTime = Date.parse((await clock.getAttribute("datetime"))!);
+  expect(Date.now() - initialTime).toBeGreaterThan(3_590_000);
+  expect(Date.now() - initialTime).toBeLessThan(3_610_000);
+  await expect
+    .poll(async () => Date.parse((await clock.getAttribute("datetime"))!))
+    .toBeGreaterThan(initialTime);
+
+  const input = section.getByRole("textbox", { name: "NTP server" });
+  const save = section.getByRole("button", { name: "Save NTP server" });
+  await expect(save).toBeDisabled();
+  await input.fill("ntp.example.org");
+  await save.click();
+  await expect(
+    page.getByText("NTP settings saved.", { exact: true })
+  ).toBeVisible();
+  await page.reload();
+  await expect(input).toHaveValue("ntp.example.org");
+  await input.clear();
+  await save.click();
+  await expect(
+    page.getByText("NTP settings saved.", { exact: true })
+  ).toBeVisible();
+  await page.reload();
+  await expect(save).toBeDisabled();
+  await expect(input).toHaveValue("");
+});
+
+test("Settings shows the BMC time to users without NTP editing rights", async ({
+  page,
+}) => {
+  await page.route("**/api/bmc/permissions", (route) =>
+    route.fulfill({ json: { admin: false } })
+  );
+  await page.goto("/settings");
+  await expect(page.getByRole("region", { name: "BMC time" })).toContainText(
+    "pool.ntp.org"
+  );
+  await expect(page.getByRole("textbox", { name: "NTP server" })).toHaveCount(
+    0
+  );
+});
+
 test("BMC temperature refreshes independently of the fan slider and clears stale values", async ({
   page,
 }) => {
@@ -278,16 +327,24 @@ test("failed firmware upgrade shows the BMC error (BMC-UI #19)", async ({
     mimeType: "application/octet-stream",
     buffer: Buffer.from("first-firmware"),
   };
+  const checksumInput = page.getByRole("textbox", { name: /SHA-256/ });
+  const upgrade = page.getByRole("button", { name: /upgrade/i });
   await fileInput.setInputFiles(firstFile);
-  await expect(
-    page.getByText(createHash("sha256").update(firstFile.buffer).digest("hex"))
-  ).toBeVisible();
-  await expect(page.getByRole("textbox", { name: /SHA-256/ })).toHaveCount(0);
+  await expect(checksumInput).toHaveValue(
+    createHash("sha256").update(firstFile.buffer).digest("hex")
+  );
 
   const buffer = Buffer.from("fake-firmware");
   const checksum = createHash("sha256").update(buffer).digest("hex");
+  await checksumInput.fill(checksum.toUpperCase());
+  await expect(
+    page.getByText("The entered SHA-256 does not match the selected file.")
+  ).toBeVisible();
+  await expect(upgrade).toBeDisabled();
+
   await fileInput.setInputFiles({ ...firstFile, buffer });
-  await expect(page.getByText(checksum, { exact: true })).toBeVisible();
+  await expect(checksumInput).toHaveValue(checksum.toUpperCase());
+  await expect(upgrade).toBeEnabled();
 
   const handleRequest = page.waitForRequest((request) => {
     const url = new URL(request.url());
@@ -297,7 +354,7 @@ test("failed firmware upgrade shows the BMC error (BMC-UI #19)", async ({
       url.searchParams.get("type") === "firmware"
     );
   });
-  await page.getByRole("button", { name: /upgrade/i }).click();
+  await upgrade.click();
   await page.getByRole("button", { name: /continue/i }).click();
   const handleUrl = new URL((await handleRequest).url());
   expect(handleUrl.searchParams.get("sha256")).toBe(checksum);

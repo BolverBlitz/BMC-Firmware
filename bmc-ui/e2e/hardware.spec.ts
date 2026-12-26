@@ -3,7 +3,7 @@ import { expect, test } from "@playwright/test";
 interface Profile {
   enabled: boolean;
   ports: { native: number; tags: number[] }[];
-  bond?: "802.3ad" | "active-backup";
+  bond?: "802.3ad" | "balance-xor" | "active-backup";
   speeds?: (10 | 100 | 1000 | null)[];
 }
 
@@ -30,6 +30,7 @@ test("switch edits, validation, pending test, confirm and reset", async ({
     ports: Array.from({ length: 6 }, () => ({ native: 1, tags: [] })),
   };
   let staged: Profile | null = null;
+  let submitted: Profile | null = null;
   const id = "a".repeat(32);
   const links = ["node1", "node2", "node3", "node4", "ge0", "ge1"].map(
     (name, i) => ({ name, link: i < 5, speed: i < 5 ? 1000 : null })
@@ -40,7 +41,10 @@ test("switch edits, validation, pending test, confirm and reset", async ({
     if (req.url().endsWith("/trial")) {
       const body = req.postDataJSON() as { base: Profile; next: Profile };
       expect(body.base).toEqual(current);
-      staged = body.next;
+      submitted = body.next;
+      staged = { ...submitted };
+      // The daemon returns canonical all-auto profiles without the array.
+      if (staged.speeds?.every((speed) => speed === null)) delete staged.speeds;
     }
     if (req.url().endsWith("/decide")) {
       const body = req.postDataJSON() as { id: string; keep: boolean };
@@ -54,6 +58,8 @@ test("switch edits, validation, pending test, confirm and reset", async ({
       editable: true,
       failed: false,
       bonding: true,
+      staticLag: true,
+      splitUplinks: true,
       linkSpeeds: true,
       candidate: staged,
       busy: !!staged,
@@ -82,9 +88,11 @@ test("switch edits, validation, pending test, confirm and reset", async ({
   await speed.selectOption("100");
   await page.getByLabel("Node 3 Link-Speed").selectOption("1000");
   await offline.selectOption("10");
-  await uplink.selectOption("802.3ad");
-  await expect(page.getByRole("alert")).toContainText("Link-Geschwindigkeit");
-  await expect(testChanges).toBeDisabled();
+  for (const mode of ["802.3ad", "balance-xor"]) {
+    await uplink.selectOption(mode);
+    await expect(page.getByRole("alert")).toContainText("Link-Geschwindigkeit");
+    await expect(testChanges).toBeDisabled();
+  }
   await uplink.selectOption("independent");
   await testChanges.click();
   await expect(page.getByText(/Test läuft/)).toBeVisible();
@@ -97,10 +105,19 @@ test("switch edits, validation, pending test, confirm and reset", async ({
   await expect(speed).toHaveValue("auto");
   await expect(offline).toHaveValue("auto");
   await expect(testChanges).toBeDisabled();
-  for (const mode of ["active-backup", "802.3ad", "independent"]) {
+  const uplinkWarnings = {
+    "active-backup": /LACP deaktiviert lassen\. GE0 ist der primäre Uplink\.$/,
+    "802.3ad": /beide Ports derselben LACP-Gruppe zuordnen\./,
+    "balance-xor": /beide Ports zu einem statischen LAG zusammenfassen\./,
+    independent: /^Vor dem Wechsel zu Standalone das Kabel von GE1 abziehen\./,
+  };
+  await expect(uplink).toHaveAccessibleDescription(uplinkWarnings.independent);
+  for (const [mode, warning] of Object.entries(uplinkWarnings)) {
     await uplink.selectOption(mode);
+    await expect(uplink).toHaveAccessibleDescription(warning);
     await page.getByRole("button", { name: "Änderungen testen" }).click();
     await expect(page.getByText(/Test läuft/)).toBeVisible();
+    await expect(uplink).toHaveAccessibleDescription(warning);
     expect(staged).toEqual({
       enabled: false,
       ports: current.ports,
@@ -149,9 +166,29 @@ test("switch edits, validation, pending test, confirm and reset", async ({
   await speed.selectOption("auto");
   await button.click();
   await expect(page.getByText(/Test läuft/)).toBeVisible();
+  expect(submitted).toHaveProperty("speeds", Array(6).fill(null));
   expect(staged).not.toHaveProperty("speeds");
   await page.getByRole("button", { name: "Einstellungen behalten" }).click();
   await expect(speed).toHaveValue("auto");
+  const split = page.getByRole("button", {
+    name: "Nodes auf GE0 und GE1 aufteilen",
+  });
+  await split.click();
+  await expect(page.getByLabel("Node 1 Natives VLAN")).toHaveValue("1");
+  await expect(page.getByLabel("Node 3 Natives VLAN")).toHaveValue("30");
+  await expect(page.getByLabel("GE1 Natives VLAN")).toHaveValue("30");
+  await page.getByLabel("GE0 Modus").selectOption("trunk");
+  await page.getByLabel("GE0 Getaggte VLANs").fill("30");
+  await expect(testChanges).toBeDisabled();
+  await split.click();
+  await testChanges.click();
+  await expect(page.getByText(/Test läuft/)).toBeVisible();
+  expect(staged).toEqual({
+    enabled: true,
+    ports: [1, 1, 30, 30, 1, 30].map((native) => ({ native, tags: [] })),
+  });
+  await page.getByRole("button", { name: "Einstellungen behalten" }).click();
+  await expect(page.getByLabel("GE1 Natives VLAN")).toHaveValue("30");
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(page.getByLabel("GE1 Modus")).toBeVisible();
   expect(

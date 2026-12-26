@@ -1,0 +1,222 @@
+Subject: [PATCH] net: dsa: rtl8365mb: offload active-backup forwarding
+
+Let DSA propagate the bond's bridge and VLAN configuration to the
+ports. Follow bonding's TX selection with the per-port MSTI states,
+without enabling trunk hashing or the hash-only bridge/FDB fixups.
+Update both gates together and flush stale dynamic MACs on failover.
+
+diff --git a/drivers/net/dsa/realtek/realtek.h b/drivers/net/dsa/realtek/realtek.h
+index 8272ec69..143e340b 100644
+--- a/drivers/net/dsa/realtek/realtek.h
++++ b/drivers/net/dsa/realtek/realtek.h
+@@ -101,6 +101,7 @@ struct realtek_priv {
+ 	struct mutex		lag_lock;
+ 	u32			lag_hash_sel;
+ 	u32			lag_member_pmask;
++	u32			lag_backup_pmask;
+ 
+ 	char			buf[4096];
+ 	void			*chip_data; /* Per-chip extra variant data */
+diff --git a/drivers/net/dsa/realtek/rtl8365mb_main.c b/drivers/net/dsa/realtek/rtl8365mb_main.c
+index 36ae23c9..28f79794 100644
+--- a/drivers/net/dsa/realtek/rtl8365mb_main.c
++++ b/drivers/net/dsa/realtek/rtl8365mb_main.c
+@@ -1275,32 +1275,29 @@ static int rtl8365mb_port_max_mtu(struct dsa_switch *ds, int port)
+ 	return RTL8365MB_CFG0_MAX_LEN_MAX - VLAN_ETH_HLEN - ETH_FCS_LEN;
+ }
+ 
+-static void rtl8365mb_port_stp_state_set(struct dsa_switch *ds, int port,
+-					 u8 state)
++static enum rtl8365mb_stp_state rtl8365mb_stp_value(u8 state)
+ {
+-	struct realtek_priv *priv = ds->priv;
+-	enum rtl8365mb_stp_state val;
+-	int msti = 0;
+-	int ret;
+-
+ 	switch (state) {
+-	case BR_STATE_DISABLED:
+-		val = RTL8365MB_STP_STATE_DISABLED;
+-		break;
+ 	case BR_STATE_BLOCKING:
+ 	case BR_STATE_LISTENING:
+-		val = RTL8365MB_STP_STATE_BLOCKING;
+-		break;
++		return RTL8365MB_STP_STATE_BLOCKING;
+ 	case BR_STATE_LEARNING:
+-		val = RTL8365MB_STP_STATE_LEARNING;
+-		break;
++		return RTL8365MB_STP_STATE_LEARNING;
+ 	case BR_STATE_FORWARDING:
+-		val = RTL8365MB_STP_STATE_FORWARDING;
+-		break;
++		return RTL8365MB_STP_STATE_FORWARDING;
++	case BR_STATE_DISABLED:
+ 	default:
+-		dev_err(priv->dev, "invalid STP state: %u\n", state);
+-		return;
++		return RTL8365MB_STP_STATE_DISABLED;
+ 	}
++}
++
++static void rtl8365mb_port_stp_state_set(struct dsa_switch *ds, int port,
++					 u8 state)
++{
++	struct realtek_priv *priv = ds->priv;
++	enum rtl8365mb_stp_state val = rtl8365mb_stp_value(state);
++	int msti = 0;
++	int ret;
+ 
+ 	ret = regmap_update_bits(priv->map, RTL8365MB_MSTI_CTRL_REG(msti, port),
+ 				RTL8365MB_MSTI_CTRL_PORT_STATE_MASK(port),
+@@ -1711,6 +1708,125 @@ static int rtl8365mb_port_fdb_del(struct dsa_switch *ds, int port,
+ 	return rtl83xx_port_fdb_del(ds, hw_port, addr, vid, db);
+ }
+ 
++/*
++ * Active-backup is a DSA LAG for bridge/VLAN propagation, but never a
++ * hardware hash trunk. Keep its membership separate from lag_member_pmask:
++ * the hash fixup opens both links and remaps FDB entries to member zero.
++ *
++ * The TP2 uplinks share one MSTI 0 register. Update both gates in a single
++ * masked write, including when bonding reports the new active first. A
++ * missing or ambiguous TX selection closes both gates. DSA stores the
++ * requested bridge state after calling port_stp_state_set(), so take that
++ * one state from the callback. These callbacks are serialized by RTNL.
++ */
++static int rtl8365mb_ab_sync(struct dsa_switch *ds, int changed, u8 state)
++{
++	struct realtek_priv *priv = ds->priv;
++	struct dsa_port *dp;
++	u32 active = 0, mask = 0, val = 0;
++	int ret;
++
++	dsa_switch_for_each_user_port(dp, ds) {
++		int p = dp->index;
++
++		if (!(priv->lag_backup_pmask & BIT(p)))
++			continue;
++
++		mask |= RTL8365MB_MSTI_CTRL_PORT_STATE_MASK(p);
++		if (!dp->lag_tx_enabled)
++			continue;
++
++		active |= BIT(p);
++		val |= rtl8365mb_stp_value(p == changed ? state : dp->stp_state)
++		       << RTL8365MB_MSTI_CTRL_PORT_STATE_OFFSET(p);
++	}
++
++	if (!mask)
++		return 0;
++
++	if (!is_power_of_2(active))
++		val = 0;
++
++	ret = regmap_update_bits(priv->map, RTL8365MB_MSTI_CTRL_REG(0, 0),
++				 mask, val);
++	if (ret)
++		dev_err(priv->dev, "active-backup gate update failed: %pe\n",
++			ERR_PTR(ret));
++	return ret;
++}
++
++static int rtl8365mb_ab_join(struct dsa_switch *ds, int port, struct dsa_lag lag,
++			     struct netdev_lag_upper_info *info,
++			     struct netlink_ext_ack *extack)
++{
++	struct realtek_priv *priv = ds->priv;
++	struct dsa_port *dp;
++	int ret;
++
++	/* The hash fixup assumes all other ports are standalone nodes. */
++	if (info->tx_type != NETDEV_LAG_TX_TYPE_ACTIVEBACKUP) {
++		if (priv->lag_backup_pmask)
++			return -EOPNOTSUPP;
++		return rtl8365mb_port_lag_join(ds, port, lag, info, extack);
++	}
++
++	if (!lag.id || RTL8365MB_MSTI_CTRL_REG(0, port) !=
++		       RTL8365MB_MSTI_CTRL_REG(0, 0))
++		return -EOPNOTSUPP;
++
++	dsa_switch_for_each_user_port(dp, ds) {
++		if (dp->lag && dp->lag->dev != lag.dev)
++			return -EOPNOTSUPP;
++	}
++	dsa_lag_foreach_port(dp, ds->dst, &lag) {
++		if (dp->ds != ds || !dsa_is_user_port(ds, dp->index))
++			return -EOPNOTSUPP;
++	}
++
++	priv->lag_backup_pmask |= BIT(port);
++	ret = rtl8365mb_ab_sync(ds, -1, 0);
++	if (ret)
++		priv->lag_backup_pmask &= ~BIT(port);
++	else
++		dev_info(priv->dev, "active-backup: port %d under ASIC gate control\n",
++			 port);
++
++	return ret;
++}
++
++static int rtl8365mb_ab_leave(struct dsa_switch *ds, int port, struct dsa_lag lag)
++{
++	struct realtek_priv *priv = ds->priv;
++	struct dsa_port *dp = dsa_to_port(ds, port);
++
++	if (!(priv->lag_backup_pmask & BIT(port)))
++		return rtl8365mb_port_lag_leave(ds, port, lag);
++
++	/* DSA has detached the bridge and removed this port from the LAG. */
++	priv->lag_backup_pmask &= ~BIT(port);
++	rtl83xx_port_fast_age(ds, port);
++	rtl8365mb_port_stp_state_set(ds, port, dp->stp_state);
++	return rtl8365mb_ab_sync(ds, -1, 0);
++}
++
++static int rtl8365mb_ab_change(struct dsa_switch *ds, int port)
++{
++	struct realtek_priv *priv = ds->priv;
++	int ret;
++
++	if (!(priv->lag_backup_pmask & BIT(port)))
++		return rtl8365mb_port_lag_change(ds, port);
++
++	ret = rtl8365mb_ab_sync(ds, -1, 0);
++	/* A link can stay up during a manual switch or primary reselection.
++	 * Purge learned destinations on the old port even in that case.
++	 */
++	if (!dsa_to_port(ds, port)->lag_tx_enabled)
++		rtl83xx_port_fast_age(ds, port);
++
++	return ret;
++}
++
+ /*
+  * When LAG is active, the bridge may set node ports to STP DISABLED because
+  * they show NO-CARRIER (internal PHY link detection latency on RTL8370MB).
+@@ -1726,6 +1842,11 @@ static void rtl8365mb_lag_port_stp_state_set(struct dsa_switch *ds, int port,
+ {
+ 	struct realtek_priv *priv = ds->priv;
+ 
++	if (priv->lag_backup_pmask & BIT(port)) {
++		rtl8365mb_ab_sync(ds, port, state);
++		return;
++	}
++
+ 	if (state == BR_STATE_DISABLED && priv->lag_member_pmask &&
+ 	    !(priv->lag_member_pmask & BIT(port)) &&
+ 	    !dsa_is_cpu_port(ds, port))
+@@ -2805,9 +2926,9 @@ static const struct dsa_switch_ops rtl8365mb_switch_ops = {
+ 	.get_stats64 = rtl8365mb_get_stats64,
+ 	.port_change_mtu = rtl8365mb_port_change_mtu,
+ 	.port_max_mtu = rtl8365mb_port_max_mtu,
+-	.port_lag_change = rtl8365mb_port_lag_change,
+-	.port_lag_join = rtl8365mb_port_lag_join,
+-	.port_lag_leave = rtl8365mb_port_lag_leave,
++	.port_lag_change = rtl8365mb_ab_change,
++	.port_lag_join = rtl8365mb_ab_join,
++	.port_lag_leave = rtl8365mb_ab_leave,
+ };
+ 
+ static const struct realtek_ops rtl8365mb_ops = {

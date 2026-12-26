@@ -14,8 +14,14 @@ import type {
   TemperatureResponse,
   USBTabResponse,
 } from "@/lib/api/get";
-import type { SwitchStatus } from "@/lib/api/hardware";
+import type { Profile, SwitchStatus } from "@/lib/api/hardware";
+import type { BmcTimeStatus } from "@/lib/api/time";
 import type { BmcUser, CurrentPermissions } from "@/lib/api/users";
+
+export const bmcTimeFixture = {
+  unix_time_ms: 1767268800000,
+  ntp_server: null,
+} satisfies BmcTimeStatus;
 
 export const temperatureFixture = {
   cpu_millicelsius: 48500,
@@ -35,6 +41,8 @@ export const fanCurveFixture = {
 export const switchFixture = {
   linkSpeeds: true,
   bonding: true,
+  staticLag: true,
+  splitUplinks: true,
   links: ["node1", "node2", "node3", "node4", "ge0", "ge1"].map((name, i) => ({
     name,
     link: i < 5,
@@ -47,7 +55,8 @@ export const switchFixture = {
   candidate: {
     enabled: false,
     ports: Array.from({ length: 6 }, () => ({ native: 1, tags: [] })),
-    speeds: [10, 100, 1000, null, 100, null],
+    bond: "balance-xor",
+    speeds: [10, 100, 1000, null, 100, 100],
   },
   editable: true,
   busy: true,
@@ -55,6 +64,18 @@ export const switchFixture = {
   id: "a".repeat(32),
   failed: false,
 } satisfies SwitchStatus;
+
+/** POST /api/bmc/switch/trial when the last fixed speed is cleared. */
+export const resetSpeedsFixture = {
+  base: {
+    ...switchFixture.current,
+    speeds: [100, null, null, null, null, null],
+  },
+  next: {
+    ...switchFixture.current,
+    speeds: [null, null, null, null, null, null],
+  },
+} satisfies { base: Profile; next: Profile };
 
 const allPermissions = {
   node_firmware: true,

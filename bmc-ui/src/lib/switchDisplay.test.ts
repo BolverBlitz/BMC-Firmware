@@ -44,14 +44,33 @@ describe("switch display", () => {
       [125, 0],
     ]);
     expect(d.trend?.node1).toHaveLength(60);
-    for (const fresh of [
-      snapshot(1, 13),
-      snapshot(603, 15, 4),
-      snapshot(700, 20),
-    ]) {
+    for (const fresh of [snapshot(1, 13), snapshot(700, 20)]) {
       expect(measure(fresh, d).trend?.node1).toEqual(fresh.history.node1);
     }
     expect(trendScale([[10.1, 0]])).toEqual(trendScale([[9.9, 0]]));
+  });
+  it("keeps the graph through a link drop and recovery with a shortened server history", () => {
+    const before = measure(snapshot(598.6, 0));
+    const down = measure(
+      { ...snapshot(599.1, 0, 4), history: { node1: [] } },
+      before
+    );
+    expect(down.history.node1).toEqual([]);
+    expect(down.trend?.node1).toEqual([
+      ...before.history.node1.slice(1),
+      [null, null],
+    ]);
+    const up = measure(
+      { ...snapshot(601.1, 0, 5), history: { node1: [[12, 4]] } },
+      down
+    );
+    expect(up.history.node1).toEqual([[12, 4]]);
+    expect(up.trend?.node1).toEqual([
+      ...before.history.node1.slice(3),
+      [null, null],
+      [null, null],
+      [12, 4],
+    ]);
   });
   it("abbreviates packet totals without rounding to 1000 Tsd.", () => {
     expect(

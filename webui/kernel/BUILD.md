@@ -10,7 +10,14 @@ Use an unmodified Linux 6.18.50 tree, this repository, an ARM EABI cross toolcha
 export CROSS_COMPILE=/path/to/bin/arm-linux-gnueabi-
 bash webui/kernel/build-linux.sh "$LINUX" "$PWD" "$CONFIG"
 bash webui/tests/qos.sh
+bash webui/tests/active-backup.sh "$LINUX/drivers/net/dsa/realtek/rtl8365mb_main.c"
 ```
+
+The active-backup host test runs the patched driver callbacks with a simulated
+MSTI register. It checks both failover event orders, bridge state changes,
+MAC flushing, failed writes, teardown and hash-mode dispatch. Verify actual
+forwarding and CPU-port traffic on the [board](../../README.md#active-backup)
+before deploying. The thermal and keep-kernel variants retain the old driver.
 
 The sysfs attributes on the switch platform device are created only for the Turing Pi compatible and chip ID 0x6368 version 0x0010. No user-controlled register numbers are accepted. A port profile contains six ordered rows of name, ingress kbit/s, egress kbit/s and priority. A single write stages a 120-second trial. The first line of the readback is either `idle` or `pending SECONDS ID`. The kernel accepts `confirm ID` and `revert ID` for the current unexpired transaction. The boot service applies a saved profile only if its readback matches. The web service prevents simultaneous VLAN and port policy trials. Initial values are read before exposing the interface. Zero limits restore the corresponding original fields. Enabling priority selects a shared decision table and the eight-queue map. Other software must not simultaneously program these tables.
 

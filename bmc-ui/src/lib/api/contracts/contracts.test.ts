@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { switchTrialBody } from "@/lib/api/hardware";
 import { resolveFlashOutcome } from "@/lib/flash-status";
 import { parseNodeNumber } from "@/lib/node-id";
 
@@ -10,6 +11,7 @@ import {
   firmwareErrorFixture,
   passwordOnlyUsersFixture,
   powerFixture,
+  resetSpeedsFixture,
   switchFixture,
   temperatureFixture,
   usbFixture,
@@ -34,6 +36,18 @@ describe("bmcd response contracts", () => {
     expect(candidate.speeds[0]).toBe(10);
     expect(links[0].speed).toBe(1000);
     expect(candidate.speeds[3]).toBeNull();
+  });
+
+  it("sends an explicit reset without changing the status profiles", () => {
+    const { current, candidate } = switchFixture;
+    expect(switchTrialBody(resetSpeedsFixture.base, current)).toEqual(
+      resetSpeedsFixture
+    );
+    expect(current).not.toHaveProperty("speeds");
+    expect(switchTrialBody(current, candidate).next).toEqual(candidate);
+    expect(
+      switchTrialBody(current, { ...current, enabled: true }).next
+    ).not.toHaveProperty("speeds");
   });
 
   it("wraps results as { response: [{ result }] }", () => {

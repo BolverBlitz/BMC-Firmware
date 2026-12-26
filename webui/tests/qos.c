@@ -11,6 +11,7 @@
 typedef uint8_t u8;
 typedef uint16_t u16;
 typedef uint32_t u32;
+typedef unsigned long long u64;
 #define ARRAY_SIZE(x) (sizeof(x)/sizeof(*(x)))
 #define BIT(n) (1U << (n))
 #define BUILD_BUG_ON(x) _Static_assert(!(x), "capacity")
@@ -22,12 +23,29 @@ typedef uint32_t u32;
 #define mutex_lock(lock) ((void)0)
 #define mutex_unlock(lock) ((void)0)
 #define capable(cap) 1
-#define tp2_mb(dev) (dev)
+#define dev_get_drvdata(dev) ((dev)->priv)
+#define time_before(a,b) (!time_after_eq(a,b))
+#define DIV_ROUND_UP(n,d) (((n)+(d)-1)/(d))
+#define sysfs_emit(buf, ...) snprintf(buf, 4096, __VA_ARGS__)
+#define sysfs_emit_at(buf, off, ...) snprintf((buf)+(off), 4096-(off), __VA_ARGS__)
+#define ktime_get_ns() 0ULL
 #define to_delayed_work(w) ((struct delayed_work *)(w))
 #define container_of(p,t,f) ((t *)((char *)(p)-offsetof(t,f)))
 struct work_struct { int unused; };
 struct device_attribute { int unused; };
-struct device { struct tp2_state *tp2; };
+struct device { struct realtek_priv *priv; };
+struct realtek_priv { struct rtl8365mb *chip_data; };
+struct rtl8365mb { struct tp2_state *tp2; struct realtek_priv *priv; };
+struct rtl8365mb_mib_counter { int offset, length; };
+enum { RTL8365MB_MIB_ifInOctets, RTL8365MB_MIB_ifOutOctets };
+static const struct rtl8365mb_mib_counter rtl8365mb_mib_counters[2];
+static int rtl8365mb_mib_counter_read(struct realtek_priv *priv, int port,
+                                     int offset, int length, u64 *value)
+{
+    assert(priv && priv->chip_data && priv->chip_data->tp2);
+    *value = 0;
+    return 0;
+}
 static unsigned long delay;
 static unsigned long jiffies;
 struct delayed_work { int unused; };
@@ -53,10 +71,29 @@ static int kstrtou32(char *s, int radix, u32 *out)
 }
 #include "policy.inc"
 
+static void expect_unavailable(struct device *dev)
+{
+    char buf[4096];
+    assert(tp2_qos_show(dev, NULL, buf) == -ENODEV);
+    assert(tp2_qos_store(dev, NULL, "confirm 1234", 12) == -ENODEV);
+    assert(tp2_octets_show(dev, NULL, buf) == -ENODEV);
+}
+
 int main(void)
 {
     struct tp2_state q={0};
-    struct device dev={.tp2=&q};
+    struct device dev={0};
+    struct realtek_priv priv={0};
+    struct rtl8365mb mb={.priv=&priv};
+    char buf[4096];
+    expect_unavailable(&dev);
+    dev.priv=&priv;
+    expect_unavailable(&dev);
+    priv.chip_data=&mb;
+    expect_unavailable(&dev);
+    mb.tp2=&q;
+    assert(tp2_qos_show(&dev, NULL, buf)>0 && !strncmp(buf,"idle\n",5));
+    assert(tp2_octets_show(&dev, NULL, buf)>0);
     struct regmap m={0};
     struct tp2_policy p[6]={0}, empty[6]={0};
     char good[]="node1 0 0 0\nnode2 100000 250000 7\nnode3 0 0 0\nnode4 0 0 0\nge0 0 0 0\nge1 1000000 8 2\n";

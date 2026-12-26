@@ -6,6 +6,7 @@ import { useTranslation } from "react-i18next";
 import RebootModal from "@/components/RebootModal";
 import AboutSkeleton from "@/components/skeletons/about";
 import SystemAbout from "@/components/SystemAbout";
+import SystemTime from "@/components/SystemTime";
 import TabView from "@/components/TabView";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/hooks/use-toast";
@@ -19,7 +20,7 @@ export const Route = createLazyFileRoute("/_tabLayout/settings/")({
 function SystemSettings() {
   const { t } = useTranslation();
   const { toast } = useToast();
-  const { node_power } = usePermissions();
+  const { admin, node_power } = usePermissions();
   const confirming = useIsMutating({ mutationKey: ["confirmTrial"] }) > 0;
   const [rebootModalOpened, setRebootModalOpened] = useState(false);
   const { mutate: mutateRebootBMC, isPending: rebootPending } =
@@ -91,6 +92,7 @@ function SystemSettings() {
         </div>
       </div>
 
+      <SystemTime editable={admin} />
       <Suspense fallback={<AboutSkeleton />}>
         <SystemAbout />
       </Suspense>

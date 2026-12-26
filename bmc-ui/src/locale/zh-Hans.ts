@@ -2,6 +2,13 @@ import { type OptionalTranslations } from "@/locale/en";
 
 const translations = {
   settings: {
+    bmcTime: "BMC 时间",
+    timeUnavailable: "无法获取 BMC 时间。",
+    ntpServer: "NTP 服务器",
+    ntpHelp: "输入主机名或 IP 地址。留空则使用 pool.ntp.org。",
+    ntpSave: "保存 NTP 服务器",
+    ntpSaved: "NTP 设置已保存。",
+    ntpSaveFailed: "无法保存 NTP 设置",
     title: "设置",
     system: "系统",
     users: "用户",
@@ -102,8 +109,8 @@ const translations = {
     portSettings: "端口 / VLAN",
     linkSpeed: "链路速率",
     autoSpeed: "自动",
-    speedMismatch: "使用 LACP 时，GE0 和 GE1 必须设置为相同的链路速率。",
-    speedNote: "若未确认，更改将在 120 秒后自动撤销。",
+    speedMismatch: "在此模式下，GE0 和 GE1 必须使用相同的链路速率。",
+    trialNote: "若未确认，更改将在 120 秒后自动撤销。",
     console: "控制台",
     switch: "交换机",
     serial: "串行控制台",
@@ -135,8 +142,24 @@ const translations = {
     bondMode: "GE 链路模式",
     independent: "独立",
     activeBackup: "主备",
-    bondWarning:
-      "两个 GE 端口必须使用相同的 VLAN 配置。802.3ad 需匹配 LACP 对端。切回独立模式前请拔下第二根网线以避免环路。在主备模式下，GE0 为主端口。未确认的测试会在 120 秒后自动回滚。",
+    staticLag: "静态链路聚合",
+    splitPreset: "将节点分配到 GE0 和 GE1",
+    splitPresetHelp:
+      "将节点 1 和 2 分配给 GE0（VLAN 1），将节点 3 和 4 分配给 GE1（VLAN 30）。可在下表中调整接入 VLAN。",
+    splitNote:
+      "GE0 和 GE1 必须连接不同的网络。先通过 GE0 确认配置，再将 GE1 接到第二个网络的接入口。BMC 仍通过 GE0 访问。任一网线断开时，对应的节点组将失去上行链路。",
+    splitExit: "测试取消分配前，请先拔掉 GE1 的网线。",
+    splitConflict: "请从 GE0 的带标签 VLAN 列表中移除 GE1 的接入 VLAN。",
+    bondWarnings: {
+      independent:
+        "切换到独立模式前请拔掉 GE1 的网线。在此模式下，将两个上行端口接入同一网络可能形成环路。",
+      "active-backup":
+        "在上游交换机上使用两个独立端口，VLAN 配置保持一致，并关闭 LACP。GE0 为主上行端口。",
+      "802.3ad":
+        "在上游交换机上将两个端口加入同一个 LACP 组。两个 GE 端口应使用相同的 VLAN 配置。",
+      "balance-xor":
+        "在上游交换机上将两个端口加入同一个静态链路聚合组。两个 GE 端口应使用相同的 VLAN 配置。",
+    },
     bondMismatch: "GE0 和 GE1 必须使用相同的 VLAN 配置。",
     off: "关闭",
     on: "开启",
@@ -269,7 +292,11 @@ const translations = {
     header: "升级 BMC 固件",
     fileInput: ".tpu 文件（远程或本地）：",
     checksumPending: "正在计算 SHA-256…",
-    checksumFailed: "无法计算 SHA-256。请重新选择文件。",
+    checksumFailed:
+      "无法计算 SHA-256。请填写预期的校验和，或将字段留空以继续。",
+    shaInput: "SHA-256（可选）",
+    checksumInvalid: "请输入由 64 个十六进制字符组成的 SHA-256 校验和。",
+    checksumMismatch: "输入的 SHA-256 校验和与所选文件不匹配。",
     submitButton: "升级",
     ariaProgress: "固件升级进度",
     flashModalTitle: "升级固件？",

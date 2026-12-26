@@ -2,6 +2,7 @@
 # Create bond0 on ge0+ge1 (explicit ip link — reliable on TP2; avoids ifupdown-ng use bond).
 # Usage: tp2-bond-up.sh <profile>
 #   lacp  — 802.3ad, layer2+3, lacp_rate fast (HW LAG on RTL8370MB)
+#   xor   — balance-xor, layer2+3 (static LAG)
 #   ha    — active-backup, primary ge0
 
 set -u
@@ -27,8 +28,9 @@ modprobe bonding 2>/dev/null || true
 
 case "$PROFILE" in
 lacp | 802.3ad) MODE=802.3ad ;;
+xor | balance-xor) MODE=balance-xor ;;
 ha | active-backup) MODE=active-backup ;;
-*) die "unknown profile: $PROFILE (use lacp or ha)" ;;
+*) die "unknown profile: $PROFILE (use lacp, xor or ha)" ;;
 esac
 
 bond_already_ok() {
@@ -36,15 +38,7 @@ bond_already_ok() {
 	for _s in $SLAVES; do
 		ip link show "$_s" 2>/dev/null | grep -q 'master bond0' || return 1
 	done
-	case "$MODE" in
-	802.3ad)
-		grep -q 'Bonding Mode: IEEE 802.3ad' /proc/net/bonding/bond0 2>/dev/null || return 1
-		;;
-	active-backup)
-		grep -q 'Bonding Mode: fault-tolerance (active-backup)' /proc/net/bonding/bond0 2>/dev/null || return 1
-		;;
-	esac
-	return 0
+	read -r _mode _id </sys/class/net/bond0/bonding/mode && [ "$_mode" = "$MODE" ]
 }
 
 # Check before tearing slaves down — otherwise we always recreate.
@@ -73,6 +67,9 @@ case "$MODE" in
 	[ -w "$BOND/xmit_hash_policy" ] && echo layer2+3 >"$BOND/xmit_hash_policy" 2>/dev/null || true
 	[ -w "$BOND/lacp_rate" ] && echo fast >"$BOND/lacp_rate" 2>/dev/null || true
 	;;
+balance-xor)
+	echo layer2+3 >"$BOND/xmit_hash_policy" || die "cannot set balance-xor hash policy"
+	;;
 active-backup)
 	[ -w "$BOND/primary" ] && echo ge0 >"$BOND/primary" 2>/dev/null || true
 	[ -w "$BOND/primary_reselect" ] && echo failure >"$BOND/primary_reselect" 2>/dev/null || true
@@ -89,6 +86,7 @@ for _s in $SLAVES; do
 done
 
 log "bond0 up mode=$MODE slaves=$SLAVES"
+[ "$MODE" != active-backup ] || exit 0
 if dmesg 2>/dev/null | grep -q "LAG bridge uplink fixup:.*cpu 0x"; then
 	_efid=$(dmesg 2>/dev/null | sed -n 's/.*efid \([0-9][0-9]*\).*/\1/p' | tail -1)
 	if [ "${_efid:-0}" = "0" ]; then

@@ -8,6 +8,10 @@ BOND_PROFILE=/etc/network/interfaces.d/10-bond-lacp
 case "$1" in
 start|"")
 	[ -f "$BOND_PROFILE" ] || exit 0
+	# Static LAG and active-backup use the regular S40/S42 DHCP path.
+	if grep -Eq '^(balance-xor|active-backup) ' /sys/class/net/bond0/bonding/mode 2>/dev/null; then
+		exit 0
+	fi
 
 	# Lease already obtained during ifup
 	if ip -4 addr show dev br0 2>/dev/null | grep -q 'inet '; then

@@ -51,7 +51,7 @@ const Input = forwardRef<HTMLInputElement, InputProps>(
           type={isFileInput || showPassword ? "text" : type}
           id={`${name}${isFileInput ? "-url" : ""}`}
           name={`${name}${isFileInput ? "-url" : ""}`}
-          defaultValue={defaultValue}
+          defaultValue={props.value === undefined ? defaultValue : undefined}
           disabled={disabled}
           onChange={isFileInput || isPasswordInput ? undefined : onChange}
           placeholder=" "

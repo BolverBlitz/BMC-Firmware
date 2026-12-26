@@ -533,7 +533,9 @@ export function SwitchMetrics({
                   ? "LACP"
                   : data.bond.mode === "active-backup"
                     ? t("metrics.backup")
-                    : data.bond.mode}
+                    : data.bond.mode === "balance-xor"
+                      ? t("hardware.staticLag")
+                      : data.bond.mode}
             </b>{" "}
             {data.bond.slaves.map(name).join(" + ")}{" "}
             {data.bond.active &&

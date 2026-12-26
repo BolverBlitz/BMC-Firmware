@@ -69,6 +69,9 @@ else
     tar -xJf "$qos/linux-6.18.50.tar.xz" -C "$work"
     linux="$work/linux-6.18.50"
     bash webui/kernel/build-linux.sh "$linux" "$root" "$qos/running.config" "${mode[@]}"
+    if [[ ${1:-} != --thermal ]]; then
+        bash webui/tests/active-backup.sh "$linux/drivers/net/dsa/realtek/rtl8365mb_main.c"
+    fi
 fi
 TMPDIR="$work" bash webui/kernel/package-ota.sh "$base" "$linux" "$work/bmcd-arm" "$work/bmc-ui/dist" "$out" "${mode[@]}"
 (cd "$(dirname "$out")" && sha256sum -c "$(basename "$out").sha256")

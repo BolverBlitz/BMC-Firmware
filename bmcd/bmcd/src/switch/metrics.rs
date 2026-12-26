@@ -72,80 +72,110 @@ fn response(data: &Value) -> HttpResponse {
 const TICK: Duration = Duration::from_millis(500);
 const WINDOW: usize = 6;
 const HISTORY: usize = 120;
-type Rate = [f64; 2];
+type Rate = [Option<f64>; 2];
 const OCTETS: &str = "/sys/bus/platform/devices/switch@smi/tp2_octets";
 
 #[derive(Default)]
 struct Series {
     changes: Option<u64>,
+    last_tick: Option<f64>,
     samples: VecDeque<(f64, [u64; 2])>,
     rates: VecDeque<Rate>,
     octets: Option<(u64, [u64; 2])>,
-    octet_source: bool,
 }
 
 impl Series {
     fn push(&mut self, time: f64, port: &Value, octets: Option<(u64, [u64; 2])>) {
-        let changes = port["carrier_changes"].as_u64();
-        let (Some(rx), Some(tx)) = (port["rx_bytes"].as_u64(), port["tx_bytes"].as_u64()) else {
-            *self = Self::default();
-            return;
-        };
-        if changes.is_none()
-            || self.changes != changes
-            || self.samples.back().is_some_and(|(t, prev)| {
-                time <= *t || time - t > 1.0 || rx < prev[0] || tx < prev[1]
-            })
-        {
-            *self = Self::default();
-            self.changes = changes;
-        }
-        if changes.is_none() {
+        let tick = TICK.as_secs_f64();
+        let elapsed = self
+            .last_tick
+            .replace(time)
+            .map_or(tick, |last| time - last);
+        if elapsed == 0.0 {
             return;
         }
-        let bytes = [rx, tx];
-        if octets.is_some() != self.octet_source {
-            self.samples.clear();
+        if !(0.0..=1.0).contains(&elapsed) {
+            self.reset_counters();
+        }
+        if elapsed < 0.0 || elapsed >= tick * HISTORY as f64 {
             self.rates.clear();
-            self.octets = None;
-            self.octet_source = octets.is_some();
         }
-        if let Some((stamp, current)) = octets {
-            if let Some((old_stamp, old)) = self.octets {
-                let dt = stamp.saturating_sub(old_stamp);
-                if (1..=1_000_000_000).contains(&dt)
-                    && current.iter().zip(old).all(|(now, before)| now >= &before)
-                {
-                    let seconds = dt as f64 / 1e9;
-                    let rate = std::array::from_fn(|i| {
-                        ((current[i] - old[i]) as f64 * 8.0 / seconds).round() / 1e6
-                    });
-                    if self.rates.len() == HISTORY {
-                        self.rates.pop_front();
-                    }
-                    self.rates.push_back(rate);
-                } else {
-                    self.rates.clear();
-                }
+
+        let rate = self.sample_rate(time, port, octets);
+        if !self.rates.is_empty() {
+            // Keep the graph aligned with time even when sampler ticks were missed.
+            for _ in 1..(elapsed / tick).round() as usize {
+                self.append_rate([None; 2]);
             }
-            self.octets = Some((stamp, current));
         }
-        if self.octet_source {
-            return;
+        if rate.is_some() || !self.rates.is_empty() {
+            self.append_rate(rate.map_or([None; 2], |rate| rate.map(Some)));
         }
-        self.samples.push_back((time, bytes));
-        if self.samples.len() <= WINDOW {
-            return;
-        }
-        let (start, old) = self.samples.pop_front().unwrap();
-        let dt = time - start;
+    }
+
+    fn reset_counters(&mut self) {
+        self.samples.clear();
+        self.octets = None;
+    }
+
+    fn append_rate(&mut self, rate: Rate) {
         if self.rates.len() == HISTORY {
             self.rates.pop_front();
         }
-        self.rates.push_back(std::array::from_fn(|i| {
+        self.rates.push_back(rate);
+    }
+
+    fn sample_rate(
+        &mut self,
+        time: f64,
+        port: &Value,
+        octets: Option<(u64, [u64; 2])>,
+    ) -> Option<[f64; 2]> {
+        let changes = port["carrier_changes"].as_u64();
+        if self.changes != changes {
+            self.reset_counters();
+            self.changes = changes;
+        }
+        changes?;
+        if let Some((stamp, current)) = octets {
+            self.samples.clear();
+            let (old_stamp, old) = self.octets.replace((stamp, current))?;
+            let dt = stamp.saturating_sub(old_stamp);
+            if !(1..=1_000_000_000).contains(&dt)
+                || current.iter().zip(old).any(|(now, before)| now < &before)
+            {
+                return None;
+            }
+            let seconds = dt as f64 / 1e9;
+            return Some(std::array::from_fn(|i| {
+                ((current[i] - old[i]) as f64 * 8.0 / seconds).round() / 1e6
+            }));
+        }
+        self.octets = None;
+        let bytes = match (port["rx_bytes"].as_u64(), port["tx_bytes"].as_u64()) {
+            (Some(rx), Some(tx)) => [rx, tx],
+            _ => {
+                self.samples.clear();
+                return None;
+            }
+        };
+        if self
+            .samples
+            .back()
+            .is_some_and(|(_, prev)| bytes.iter().zip(prev).any(|(now, before)| now < before))
+        {
+            self.samples.clear();
+        }
+        self.samples.push_back((time, bytes));
+        if self.samples.len() <= WINDOW {
+            return None;
+        }
+        let (start, old) = self.samples.pop_front()?;
+        let dt = time - start;
+        Some(std::array::from_fn(|i| {
             let bits = (bytes[i] - old[i]) as f64 * 8.0;
             (bits / dt).round() / 1e6
-        }));
+        }))
     }
 
     fn history(&self) -> Vec<Rate> {
@@ -327,7 +357,7 @@ mod tests {
             if n < 6 {
                 assert!(series.history().is_empty());
             } else {
-                assert_eq!(series.history().last(), Some(&[1., 2.]));
+                assert_eq!(series.history().last(), Some(&[Some(1.), Some(2.)]));
             }
         }
         assert_eq!(series.history().len(), 60);
@@ -338,20 +368,43 @@ mod tests {
                 &json!({"rx_bytes":rx,"tx_bytes":0,"carrier_changes":changes}),
                 None,
             );
-            assert!(series.history().is_empty());
+            assert!(series.history().contains(&[Some(1.), Some(2.)]));
+            assert_eq!(series.history().last(), Some(&[None; 2]));
             assert_eq!(series.samples.len(), 1);
         }
         series.push(80., &json!({}), None);
         assert!(series.samples.is_empty());
     }
     #[test]
-    fn octets_use_hardware_timestamp_and_reset_on_source_change() {
+    fn octets_preserve_history_across_link_changes_and_reset_the_rate_baseline() {
         let mut series = Series::default();
-        let port = json!({"rx_bytes": 1, "tx_bytes": 1, "carrier_changes": 1});
-        series.push(1.0, &port, Some((1_000_000_000, [0, 0])));
-        series.push(1.5, &port, Some((1_100_000_000, [125_000, 250_000])));
-        assert_eq!(series.history().last(), Some(&[10., 20.]));
-        series.push(2.0, &port, None);
+        for (tick, changes, bytes) in [
+            (2, 1, [0, 0]),
+            (3, 1, [125_000, 250_000]),
+            (4, 1, [250_000, 500_000]),
+            (5, 2, [0, 0]), // Link down; counters also reset.
+            (6, 2, [0, 0]),
+            (7, 3, [500_000, 500_000]), // Link up; rebase even if counters increased.
+            (8, 3, [625_000, 625_000]),
+        ] {
+            let port = json!({"rx_bytes": 1, "tx_bytes": 1, "carrier_changes": changes});
+            series.push(tick as f64 * 0.5, &port, Some((tick * 100_000_000, bytes)));
+            match tick {
+                5 | 7 => assert_eq!(series.history().last(), Some(&[None; 2])),
+                6 => assert_eq!(series.history().last(), Some(&[Some(0.); 2])),
+                _ => {}
+            }
+        }
+        assert_eq!(
+            series.history(),
+            [[Some(10.), Some(20.)], [Some(0.); 2], [Some(10.); 2]]
+        );
+
+        let port = json!({"rx_bytes": 1, "tx_bytes": 1, "carrier_changes": 3});
+        series.push(4.5, &port, None);
+        assert!(series.history().contains(&[Some(10.), Some(20.)]));
+        assert_eq!(series.history().last(), Some(&[None; 2]));
+        series.push(65.0, &port, None);
         assert!(series.history().is_empty());
     }
     #[test]

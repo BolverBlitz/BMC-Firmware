@@ -2,6 +2,14 @@ import { type OptionalTranslations } from "@/locale/en";
 
 const translations = {
   settings: {
+    bmcTime: "BMC-Uhrzeit",
+    timeUnavailable: "Die BMC-Uhrzeit ist nicht verfügbar.",
+    ntpServer: "NTP-Server",
+    ntpHelp:
+      "Gib einen Hostnamen oder eine IP-Adresse ein. Lass das Feld leer, um pool.ntp.org zu verwenden.",
+    ntpSave: "NTP-Server speichern",
+    ntpSaved: "NTP-Einstellungen gespeichert.",
+    ntpSaveFailed: "NTP-Einstellungen konnten nicht gespeichert werden",
     title: "Einstellungen",
     system: "System",
     users: "Nutzer",
@@ -114,8 +122,8 @@ const translations = {
     linkSpeed: "Link-Speed",
     autoSpeed: "Automatisch",
     speedMismatch:
-      "Für LACP müssen GE0 und GE1 dieselbe Link-Geschwindigkeit verwenden.",
-    speedNote:
+      "GE0 und GE1 müssen in diesem Modus dieselbe Link-Geschwindigkeit verwenden.",
+    trialNote:
       "Ohne Bestätigung werden die Änderungen nach 120 Sekunden zurückgesetzt.",
     console: "Konsole",
     switch: "Switch",
@@ -150,8 +158,25 @@ const translations = {
     bondMode: "GE-Uplink-Modus",
     independent: "Standalone",
     activeBackup: "Active-Backup",
-    bondWarning:
-      "Beide GE-Ports müssen dasselbe VLAN-Profil verwenden. Für 802.3ad den LACP-Partner passend konfigurieren. Beim Wechsel zu Standalone das zweite Kabel trennen, um Schleifen zu vermeiden. Bei Active-Backup hat GE0 Vorrang. Ohne Bestätigung läuft der Test nach 120 Sekunden ab.",
+    staticLag: "Statisches LAG",
+    splitPreset: "Nodes auf GE0 und GE1 aufteilen",
+    splitPresetHelp:
+      "Füllt die Porttabelle mit Node 1 und 2 auf GE0 (VLAN 1) und Node 3 und 4 auf GE1 (VLAN 30). Die Access-VLANs lassen sich unten ändern.",
+    splitNote:
+      "GE0 und GE1 brauchen getrennte Netze. GE1 erst nach der Bestätigung über GE0 an einen Access-Port im zweiten Netz anschließen. Der BMC bleibt über GE0 erreichbar. Bei einem Kabelausfall verliert die jeweilige Gruppe ihren Uplink.",
+    splitExit: "Vor dem Test ohne Aufteilung das Kabel von GE1 abziehen.",
+    splitConflict:
+      "Das Access-VLAN von GE1 darf nicht als getaggtes VLAN auf GE0 eingetragen sein.",
+    bondWarnings: {
+      independent:
+        "Vor dem Wechsel zu Standalone das Kabel von GE1 abziehen. Zwei Uplinks im selben Netz können in diesem Modus eine Schleife verursachen.",
+      "active-backup":
+        "Am Switch zwei eigenständige Ports mit demselben VLAN-Profil verwenden und LACP deaktiviert lassen. GE0 ist der primäre Uplink.",
+      "802.3ad":
+        "Am angeschlossenen Switch beide Ports derselben LACP-Gruppe zuordnen. Für beide GE-Ports dasselbe VLAN-Profil verwenden.",
+      "balance-xor":
+        "Am angeschlossenen Switch beide Ports zu einem statischen LAG zusammenfassen. Für beide GE-Ports dasselbe VLAN-Profil verwenden.",
+    },
     bondMismatch:
       "GE0 und GE1 müssen im Bonding identische VLAN-Profile haben.",
     off: "Kein Link",
@@ -296,7 +321,12 @@ const translations = {
     fileInput: ".tpu-Datei (Remote oder lokal):",
     checksumPending: "SHA-256 wird berechnet …",
     checksumFailed:
-      "SHA-256 konnte nicht berechnet werden. Wähle die Datei erneut aus.",
+      "SHA-256 konnte nicht berechnet werden. Gib die erwartete Prüfsumme ein oder lass das Feld leer, um ohne Prüfsumme fortzufahren.",
+    shaInput: "SHA-256 (optional)",
+    checksumInvalid:
+      "Gib eine SHA-256-Prüfsumme mit 64 Hexadezimalzeichen ein.",
+    checksumMismatch:
+      "Die eingegebene SHA-256-Prüfsumme stimmt nicht mit der ausgewählten Datei überein.",
     submitButton: "Aktualisieren",
     ariaProgress: "Fortschritt der Firmware-Aktualisierung",
     flashModalTitle: "Firmware aktualisieren?",

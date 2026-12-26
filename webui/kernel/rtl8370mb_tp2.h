@@ -195,15 +195,18 @@ static struct rtl8365mb *tp2_mb(struct device *dev)
 {
 	struct realtek_priv *priv = dev_get_drvdata(dev);
 
-	return priv->chip_data;
+	return priv ? priv->chip_data : NULL;
 }
 
 static ssize_t tp2_qos_show(struct device *dev, struct device_attribute *attr,
 			    char *buf)
 {
-	struct tp2_state *q = tp2_mb(dev)->tp2;
+	struct rtl8365mb *mb = tp2_mb(dev);
+	struct tp2_state *q = mb ? mb->tp2 : NULL;
 	int i, len;
 
+	if (!q)
+		return -ENODEV;
 	mutex_lock(&q->lock);
 	if (q->fault) {
 		len = -EIO;
@@ -232,7 +235,8 @@ out:
 static ssize_t tp2_qos_store(struct device *dev, struct device_attribute *attr,
 			     const char *buf, size_t count)
 {
-	struct tp2_state *q = tp2_mb(dev)->tp2;
+	struct rtl8365mb *mb = tp2_mb(dev);
+	struct tp2_state *q = mb ? mb->tp2 : NULL;
 	struct tp2_policy next[TP2_N];
 	char text[256];
 	int err;
@@ -240,6 +244,8 @@ static ssize_t tp2_qos_store(struct device *dev, struct device_attribute *attr,
 
 	if (!capable(CAP_NET_ADMIN))
 		return -EPERM;
+	if (!q)
+		return -ENODEV;
 	if (!count || count >= sizeof(text) || memchr(buf, 0, count))
 		return -EINVAL;
 	memcpy(text, buf, count);
@@ -280,6 +286,8 @@ static ssize_t tp2_octets_show(struct device *dev, struct device_attribute *attr
 	const struct rtl8365mb_mib_counter *rx, *tx;
 	int i, err, len = 0;
 
+	if (!mb || !mb->tp2)
+		return -ENODEV;
 	rx = &rtl8365mb_mib_counters[RTL8365MB_MIB_ifInOctets];
 	tx = &rtl8365mb_mib_counters[RTL8365MB_MIB_ifOutOctets];
 	for (i = 0; i < TP2_N; i++) {

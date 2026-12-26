@@ -2,6 +2,14 @@ import { type OptionalTranslations } from "@/locale/en";
 
 const translations = {
   settings: {
+    bmcTime: "BMC-tijd",
+    timeUnavailable: "De BMC-tijd is niet beschikbaar.",
+    ntpServer: "NTP-server",
+    ntpHelp:
+      "Voer een hostnaam of IP-adres in. Laat het veld leeg om pool.ntp.org te gebruiken.",
+    ntpSave: "NTP-server opslaan",
+    ntpSaved: "NTP-instellingen opgeslagen.",
+    ntpSaveFailed: "NTP-instellingen konden niet worden opgeslagen",
     title: "Instellingen",
     system: "Systeem",
     users: "Gebruikers",
@@ -111,8 +119,8 @@ const translations = {
     linkSpeed: "Linksnelheid",
     autoSpeed: "Automatisch",
     speedMismatch:
-      "Voor LACP moeten GE0 en GE1 dezelfde linksnelheid gebruiken.",
-    speedNote: "Na 120 seconden worden onbevestigde wijzigingen teruggedraaid.",
+      "GE0 en GE1 moeten in deze modus dezelfde linksnelheid gebruiken.",
+    trialNote: "Na 120 seconden worden onbevestigde wijzigingen teruggedraaid.",
     console: "Console",
     switch: "Switch",
     serial: "Seriële console",
@@ -145,8 +153,26 @@ const translations = {
     bondMode: "GE-verbindingsmodus",
     independent: "Onafhankelijk",
     activeBackup: "Active-backup",
-    bondWarning:
-      "Gebruik hetzelfde VLAN-profiel op beide GE-poorten. Stel de LACP-peer af voor 802.3ad. Koppel de tweede kabel los bij terugkeer naar onafhankelijk om lussen te voorkomen. GE0 is primair in active-backupmodus. Een onbevestigde test wordt na 120 seconden teruggedraaid.",
+    staticLag: "Statische LAG",
+    splitPreset: "Nodes verdelen over GE0 en GE1",
+    splitPresetHelp:
+      "Wijst Node 1 en 2 toe aan GE0 (VLAN 1) en Node 3 en 4 aan GE1 (VLAN 30). Pas indien nodig de access-VLAN’s in de tabel aan.",
+    splitNote:
+      "GE0 en GE1 hebben gescheiden netwerken nodig. Bevestig de verdeling via GE0 voordat je GE1 aansluit op een accesspoort van het tweede netwerk. De BMC blijft bereikbaar via GE0. Bij kabeluitval verliest de bijbehorende groep zijn uplink.",
+    splitExit:
+      "Koppel GE1 los voordat je een configuratie zonder de verdeling test.",
+    splitConflict:
+      "Verwijder het access-VLAN van GE1 uit de getagde VLAN’s van GE0.",
+    bondWarnings: {
+      independent:
+        "Koppel GE1 los voordat je overschakelt naar de onafhankelijke modus. Als beide uplinks met hetzelfde netwerk zijn verbonden, kan in deze modus een lus ontstaan.",
+      "active-backup":
+        "Gebruik twee onafhankelijke switchpoorten met hetzelfde VLAN-profiel en laat LACP uitgeschakeld. GE0 is de primaire uplink.",
+      "802.3ad":
+        "Voeg beide poorten op de aangesloten switch toe aan dezelfde LACP-groep. Gebruik hetzelfde VLAN-profiel op beide GE-poorten.",
+      "balance-xor":
+        "Voeg beide poorten op de aangesloten switch toe aan dezelfde statische LAG. Gebruik hetzelfde VLAN-profiel op beide GE-poorten.",
+    },
     bondMismatch: "GE0 en GE1 moeten identieke VLAN-profielen hebben.",
     off: "Down",
     on: "Up",
@@ -287,7 +313,12 @@ const translations = {
     fileInput: ".tpu-bestand (extern of lokaal):",
     checksumPending: "SHA-256 wordt berekend…",
     checksumFailed:
-      "SHA-256 kon niet worden berekend. Selecteer het bestand opnieuw.",
+      "SHA-256 kon niet worden berekend. Vul de verwachte controlesom in of laat het veld leeg om zonder door te gaan.",
+    shaInput: "SHA-256 (optioneel)",
+    checksumInvalid:
+      "Voer een SHA-256-controlesom van 64 hexadecimale tekens in.",
+    checksumMismatch:
+      "De ingevoerde SHA-256-controlesom komt niet overeen met het gekozen bestand.",
     submitButton: "Upgraden",
     ariaProgress: "Voortgang firmware-upgrade",
     flashModalTitle: "Firmware upgraden?",

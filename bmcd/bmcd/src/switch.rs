@@ -32,6 +32,8 @@ struct Port {
 enum Bond {
     #[serde(rename = "802.3ad")]
     Lacp,
+    #[serde(rename = "balance-xor")]
+    StaticLag,
     #[serde(rename = "active-backup")]
     Backup,
 }
@@ -39,6 +41,7 @@ impl Bond {
     fn mode(self) -> &'static str {
         match self {
             Self::Lacp => "802.3ad",
+            Self::StaticLag => "balance-xor",
             Self::Backup => "active-backup",
         }
     }
@@ -77,7 +80,8 @@ impl Profile {
             .speeds
             .iter()
             .all(|s| matches!(s, None | Some(10 | 100 | 1000)))
-            || (self.bond == Some(Bond::Lacp) && self.speeds[4] != self.speeds[5])
+            || (matches!(self.bond, Some(Bond::Lacp | Bond::StaticLag))
+                && self.speeds[4] != self.speeds[5])
         {
             return false;
         }
@@ -87,14 +91,20 @@ impl Profile {
         if !self.enabled {
             return self.ports == Self::flat().ports;
         }
+        if self.split_uplinks() && self.ports[4].tags.contains(&self.ports[5].native) {
+            return false;
+        }
         self.ports.iter().enumerate().all(|(i, p)| {
             (1..=4094).contains(&p.native)
-                && (i < 4 || p.native == 1)
+                && (i < 4 || p.native == 1 || (i == 5 && p.tags.is_empty()))
                 && p.tags.len() <= 32
                 && p.tags.iter().enumerate().all(|(k, vid)| {
                     (1..=4094).contains(vid) && *vid != p.native && !p.tags[..k].contains(vid)
                 })
         })
+    }
+    fn split_uplinks(&self) -> bool {
+        self.enabled && self.bond.is_none() && self.ports[5].native != 1
     }
     fn ini(&self) -> String {
         let mut s = format!(
@@ -174,6 +184,23 @@ fn bonding_supported() -> bool {
     .all(|p| Path::new(p).exists())
 }
 
+fn static_lag_supported() -> bool {
+    // The standalone Web UI overlay can run on a rootfs with older boot scripts.
+    fs::read_to_string("/etc/network/tp2-net-config.sh").is_ok_and(|script| {
+        script
+            .lines()
+            .any(|line| line == "# Web UI bond mode: balance-xor")
+    })
+}
+
+fn split_uplinks_supported() -> bool {
+    fs::read_to_string("/etc/network/tp2-net-config.sh").is_ok_and(|script| {
+        script
+            .lines()
+            .any(|line| line == "# Web UI VLAN mode: split-uplinks")
+    })
+}
+
 fn master(port: &str, expected: &str) -> bool {
     fs::read_link(format!("/sys/class/net/{port}/master"))
         .is_ok_and(|path| path.ends_with(expected))
@@ -222,16 +249,68 @@ fn status() -> Value {
     let candidate = fs::read_to_string(dir.join("new"))
         .ok()
         .and_then(|s| Profile::parse(&s));
-    json!({"bonding":bonding_supported(), "linkSpeeds":true, "links":links, "editable":conf.as_ref().is_some_and(editable),
+    let bonding = bonding_supported();
+    json!({"bonding":bonding, "staticLag":bonding && static_lag_supported(), "splitUplinks":split_uplinks_supported(), "linkSpeeds":true, "links":links, "editable":conf.as_ref().is_some_and(editable),
         "current":conf, "candidate":candidate, "busy":dir.exists(),
         "id":read(dir.join("id")), "seconds":read(dir.join("seconds")).parse::<u32>().unwrap_or(0),
         "failed":Path::new("/run/tp2-web-switch.failed").exists()})
 }
 
+// Trial requests distinguish an omitted field (legacy client) from six
+// explicit nulls (reset every PHY). Stored v1 profiles keep their exact format.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TrialProfile {
+    enabled: bool,
+    ports: [Port; 6],
+    bond: Option<Bond>,
+    #[serde(default, deserialize_with = "supplied_speeds")]
+    speeds: Option<[Option<u16>; 6]>,
+}
+
+fn supplied_speeds<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<[Option<u16>; 6]>, D::Error> {
+    // Only omission inherits. Reject a bare null or an incomplete array.
+    <[Option<u16>; 6]>::deserialize(deserializer).map(Some)
+}
+
+impl TrialProfile {
+    fn resolve(self, fallback: [Option<u16>; 6]) -> Profile {
+        Profile {
+            enabled: self.enabled,
+            ports: self.ports,
+            bond: self.bond,
+            speeds: self.speeds.unwrap_or(fallback),
+        }
+    }
+}
+
 #[derive(Deserialize)]
 struct Change {
-    base: Profile,
-    next: Profile,
+    base: TrialProfile,
+    next: TrialProfile,
+}
+
+impl Change {
+    fn resolve(self, current: &Profile) -> io::Result<(Profile, Profile)> {
+        // An omitted base only means "unknown" for layout-only requests.
+        // A client writing speeds saw an all-auto base if it omitted them.
+        let fallback = if self.next.speeds.is_none() {
+            current.speeds
+        } else {
+            [None; 6]
+        };
+        let base = self.base.resolve(fallback);
+        if &base != current {
+            return Err(io::Error::other("configuration changed"));
+        }
+        let next = self.next.resolve(base.speeds);
+        if !next.valid() || next == base {
+            return Err(io::Error::from(io::ErrorKind::InvalidInput));
+        }
+        Ok((base, next))
+    }
 }
 
 fn start(change: Change) -> io::Result<()> {
@@ -242,25 +321,27 @@ fn start(change: Change) -> io::Result<()> {
     let dir = Path::new(DIR);
     fs::DirBuilder::new().mode(0o700).create(dir)?;
     let result = (|| {
-        if saved().as_ref() != Some(&change.base)
-            || !editable(&change.base)
-            || (change.next.bond.is_some() && !bonding_supported())
+        let current = saved().ok_or_else(|| io::Error::other("unmanaged configuration"))?;
+        let (base, next) = change.resolve(&current)?;
+        if !editable(&base)
+            || (next.bond.is_some() && !bonding_supported())
+            || (next.bond == Some(Bond::StaticLag) && !static_lag_supported())
+            || (next.split_uplinks() && !split_uplinks_supported())
         {
             return Err(io::Error::other("configuration changed or unmanaged"));
         }
         fs::write(dir.join("id"), hex::encode(rand::random::<[u8; 16]>()))?;
-        fs::write(dir.join("new"), change.next.ini())?;
-        fs::write(dir.join("old"), change.base.ini())?;
+        fs::write(dir.join("new"), next.ini())?;
+        fs::write(dir.join("old"), base.ini())?;
         let mut flat = Profile::flat();
         flat.enabled = true;
         fs::write(dir.join("flat"), flat.ini())?;
         flat.bond = Some(Bond::Backup);
         fs::write(dir.join("bondflat"), flat.ini())?;
         // The independent worker must be able to restore the PHYs even if bmcd restarts.
-        let links_only = change.base.bond == change.next.bond
-            && change.base.enabled == change.next.enabled
-            && change.base.ports == change.next.ports;
-        let link_worker = if change.base.speeds != change.next.speeds {
+        let links_only =
+            base.bond == next.bond && base.enabled == next.enabled && base.ports == next.ports;
+        let link_worker = if base.speeds != next.speeds {
             std::env::current_exe()?
         } else {
             Default::default()
@@ -307,12 +388,9 @@ impl actix_web::FromRequest for NetworkWrite {
 }
 
 async fn trial(_: NetworkWrite, body: web::Json<Change>) -> HttpResponse {
-    let change = body.into_inner();
-    if !change.next.valid() || !change.base.valid() || change.base == change.next {
-        return HttpResponse::BadRequest().finish();
-    }
-    match start(change) {
+    match start(body.into_inner()) {
         Ok(()) => HttpResponse::Accepted().json(status()),
+        Err(e) if e.kind() == io::ErrorKind::InvalidInput => HttpResponse::BadRequest().finish(),
         Err(_) => HttpResponse::Conflict().finish(),
     }
 }
@@ -390,6 +468,64 @@ mod tests {
     }
 
     #[test]
+    fn layout_only_trials_inherit_speeds_without_weakening_the_base_check() {
+        let flat = Profile::flat();
+        let mut current = flat.clone();
+        current.speeds[4] = Some(100);
+        let mut vlan = flat.clone();
+        vlan.enabled = true;
+        vlan.ports[0].native = 20;
+        let request = |base: &Profile, next: &Profile| {
+            serde_json::from_value::<Change>(json!({"base":base, "next":next})).unwrap()
+        };
+        for base in [&flat, &current] {
+            let (old, next) = request(base, &vlan).resolve(&current).unwrap();
+            assert_eq!(old, current);
+            assert_eq!(next.speeds, current.speeds);
+            assert_eq!(next.ports, vlan.ports);
+            assert_eq!(Profile::parse(&next.ini()), Some(next));
+        }
+        let mut stale = current.clone();
+        stale.speeds[4] = Some(10);
+        assert!(request(&stale, &vlan).resolve(&current).is_err());
+        assert!(request(&flat, &stale).resolve(&current).is_err());
+        assert!(request(&vlan, &flat).resolve(&current).is_err());
+        assert!(request(&flat, &flat).resolve(&current).is_err());
+        for bond in [Bond::Lacp, Bond::StaticLag] {
+            vlan.bond = Some(bond);
+            assert_eq!(
+                request(&flat, &vlan).resolve(&current).unwrap_err().kind(),
+                io::ErrorKind::InvalidInput
+            );
+        }
+    }
+
+    #[test]
+    fn explicit_speed_arrays_can_set_and_clear_the_last_override() {
+        let flat = Profile::flat();
+        let mut limited = flat.clone();
+        limited.speeds[0] = Some(100);
+        let request: Change = serde_json::from_value(json!({"base":flat,"next":limited})).unwrap();
+        assert_eq!(request.resolve(&flat).unwrap().1, limited);
+        let mut body = json!({"base":limited,"next":flat});
+        body["next"]["speeds"] = json!([null, null, null, null, null, null]);
+        let reset: Change = serde_json::from_value(body.clone()).unwrap();
+        let (old, next) = reset.resolve(&limited).unwrap();
+        assert_eq!(old, limited);
+        assert_eq!(next.ini(), flat.ini());
+        assert!(!next.ini().contains("speeds"));
+        for invalid in [
+            json!(null),
+            json!([]),
+            json!([100]),
+            json!(vec![None::<u16>; 7]),
+        ] {
+            body["next"]["speeds"] = invalid;
+            assert!(serde_json::from_value::<Change>(body.clone()).is_err());
+        }
+    }
+
+    #[test]
     fn link_speeds_are_independent_of_vlan_filtering() {
         let mut p = Profile::flat();
         assert!(!p.ini().contains("speeds"));
@@ -404,8 +540,10 @@ mod tests {
         }
         p.bond = Some(Bond::Backup);
         assert!(p.valid());
-        p.bond = Some(Bond::Lacp);
-        assert!(!p.valid());
+        for mode in [Bond::Lacp, Bond::StaticLag] {
+            p.bond = Some(mode);
+            assert!(!p.valid());
+        }
         p.speeds[5] = p.speeds[4];
         assert!(p.valid());
         for invalid in [0, 11, 2500] {
@@ -419,7 +557,7 @@ mod tests {
     fn bond_profiles() {
         let mut p = Profile::flat();
         assert!(!serde_json::to_string(&p).unwrap().contains("bond"));
-        for mode in [Bond::Backup, Bond::Lacp] {
+        for mode in [Bond::Backup, Bond::Lacp, Bond::StaticLag] {
             p.bond = Some(mode);
             p.enabled = false;
             p.ports = Profile::flat().ports;
@@ -489,5 +627,25 @@ mod tests {
         c.ports[4].native = 20;
         assert!(!c.valid());
         assert!(serde_json::from_str::<Profile>(r#"{"enabled":true,"ports":[]}"#).is_err());
+    }
+
+    #[test]
+    fn split_uplinks_keep_the_secondary_vlan_off_ge0() {
+        let mut p = Profile::flat();
+        p.enabled = true;
+        for i in [2, 3, 5] {
+            p.ports[i].native = 30;
+        }
+        assert!(p.split_uplinks());
+        assert!(p.ini().contains("[port.ge1]\nmode=access\nvlan=30\n"));
+        assert_eq!(Profile::parse(&p.ini()), Some(p.clone()));
+        p.ports[4].tags.push(30);
+        assert!(!p.valid());
+        p.ports[4].tags.clear();
+        p.ports[5].tags.push(40);
+        assert!(!p.valid());
+        p.ports[5].tags.clear();
+        p.bond = Some(Bond::Lacp);
+        assert!(!p.valid());
     }
 }

@@ -12,8 +12,9 @@ export type LinkSpeed = 10 | 100 | 1000 | null;
 export interface Profile {
   enabled: boolean;
   ports: Port[];
-  bond?: "802.3ad" | "active-backup";
-  /** Same order as links. Null means auto, all-auto profiles omit the array. */
+  bond?: "802.3ad" | "balance-xor" | "active-backup";
+  /** Same order as links. Status omits all-auto. In a trial, omission keeps
+   * the current speeds and six explicit nulls reset all ports to auto. */
   speeds?: LinkSpeed[];
 }
 export interface SwitchStatus {
@@ -26,6 +27,8 @@ export interface SwitchStatus {
   id: string;
   failed: boolean;
   bonding?: boolean;
+  staticLag?: boolean;
+  splitUplinks?: boolean;
   linkSpeeds?: boolean;
 }
 
@@ -38,6 +41,15 @@ export function switchDisconnected(error: unknown) {
 
 function changesSpeed(base: Profile, next: Profile) {
   return JSON.stringify(base.speeds) !== JSON.stringify(next.speeds);
+}
+
+/** The editor compares canonical status profiles, including after a lost
+ * response. Only expand a reset when serializing the actual trial request. */
+export function switchTrialBody(base: Profile, next: Profile) {
+  if (base.speeds && !next.speeds) {
+    return { base, next: { ...next, speeds: base.ports.map(() => null) } };
+  }
+  return { base, next };
 }
 
 export function useSwitchAPI() {
@@ -79,7 +91,7 @@ export function useSwitchAPI() {
         reconnectUntil.current = Date.now() + reconnectMs;
       return api.post<SwitchStatus>(
         "/bmc/switch/trial",
-        { base, next },
+        switchTrialBody(base, next),
         { timeout: 8000 }
       );
     },

@@ -104,6 +104,7 @@ async fn main() -> anyhow::Result<()> {
                     .configure(switch::routes)
                     .configure(api::users::routes)
                     .configure(api::fan::routes)
+                    .configure(api::time::routes)
                     // Legacy API
                     .configure(legacy::config),
             )

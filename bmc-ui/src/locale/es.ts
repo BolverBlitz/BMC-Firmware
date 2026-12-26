@@ -2,6 +2,14 @@ import { type OptionalTranslations } from "@/locale/en";
 
 const translations = {
   settings: {
+    bmcTime: "Hora del BMC",
+    timeUnavailable: "La hora del BMC no está disponible.",
+    ntpServer: "Servidor NTP",
+    ntpHelp:
+      "Introduce un nombre de host o una dirección IP. Deja el campo vacío para usar pool.ntp.org.",
+    ntpSave: "Guardar servidor NTP",
+    ntpSaved: "Se ha guardado la configuración de NTP.",
+    ntpSaveFailed: "No se pudo guardar la configuración de NTP",
     title: "Ajustes",
     system: "Sistema",
     users: "Usuarios",
@@ -110,8 +118,8 @@ const translations = {
     linkSpeed: "Velocidad del enlace",
     autoSpeed: "Automática",
     speedMismatch:
-      "GE0 y GE1 deben usar la misma velocidad de enlace para LACP.",
-    speedNote:
+      "GE0 y GE1 deben usar la misma velocidad de enlace en este modo.",
+    trialNote:
       "Los cambios sin confirmar se revierten al cabo de 120 segundos.",
     console: "Consola",
     switch: "Switch",
@@ -145,8 +153,26 @@ const translations = {
     bondMode: "Modo de enlace GE",
     independent: "Independiente",
     activeBackup: "Active-backup",
-    bondWarning:
-      "Usa el mismo perfil VLAN en ambos puertos GE. Configura el par LACP para 802.3ad. Desconecta el segundo cable al volver a independiente para evitar bucles. GE0 es el primario en modo activo-respaldo. Una prueba sin confirmar se revierte tras 120 segundos.",
+    staticLag: "LAG estático",
+    splitPreset: "Repartir los nodos entre GE0 y GE1",
+    splitPresetHelp:
+      "Asigna los nodos 1 y 2 a GE0 (VLAN 1) y los nodos 3 y 4 a GE1 (VLAN 30). Puedes ajustar las VLAN de acceso en la tabla.",
+    splitNote:
+      "GE0 y GE1 necesitan redes separadas. Confirma la configuración por GE0 antes de conectar GE1 a un puerto de acceso de la segunda red. El acceso al BMC queda en GE0. Si falla un cable, su grupo pierde el enlace.",
+    splitExit:
+      "Desconecta GE1 antes de probar una configuración sin la separación.",
+    splitConflict:
+      "Quita la VLAN de acceso de GE1 de las VLAN etiquetadas de GE0.",
+    bondWarnings: {
+      independent:
+        "Desconecta GE1 antes de pasar al modo independiente. En este modo, conectar ambos enlaces a la misma red puede crear un bucle.",
+      "active-backup":
+        "Usa dos puertos independientes en el switch con el mismo perfil VLAN y LACP desactivado. GE0 es el enlace principal.",
+      "802.3ad":
+        "En el switch conectado, añade ambos puertos al mismo grupo LACP y usa el mismo perfil VLAN en ambos puertos GE.",
+      "balance-xor":
+        "En el switch conectado, añade ambos puertos al mismo LAG estático y usa el mismo perfil VLAN en ambos puertos GE.",
+    },
     bondMismatch: "GE0 y GE1 deben tener perfiles VLAN idénticos.",
     off: "Abajo",
     on: "Activo",
@@ -288,7 +314,12 @@ const translations = {
     fileInput: "Archivo .tpu (remoto o local):",
     checksumPending: "Calculando SHA-256…",
     checksumFailed:
-      "No se pudo calcular SHA-256. Selecciona el archivo de nuevo.",
+      "No se pudo calcular SHA-256. Introduce la suma esperada o deja el campo vacío para continuar sin ella.",
+    shaInput: "SHA-256 (opcional)",
+    checksumInvalid:
+      "Introduce una suma SHA-256 de 64 caracteres hexadecimales.",
+    checksumMismatch:
+      "La suma SHA-256 introducida no coincide con el archivo seleccionado.",
     submitButton: "Actualizar",
     ariaProgress: "Progreso de actualización de firmware",
     flashModalTitle: "¿Actualizar firmware?",

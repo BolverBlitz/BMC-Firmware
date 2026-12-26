@@ -3,6 +3,14 @@ import { type OptionalTranslations } from "@/locale/en";
 
 const translations = {
   settings: {
+    bmcTime: "Czas BMC",
+    timeUnavailable: "Czas BMC jest niedostępny.",
+    ntpServer: "Serwer NTP",
+    ntpHelp:
+      "Podaj nazwę hosta lub adres IP. Pozostaw pole puste, aby użyć pool.ntp.org.",
+    ntpSave: "Zapisz serwer NTP",
+    ntpSaved: "Zapisano ustawienia NTP.",
+    ntpSaveFailed: "Nie udało się zapisać ustawień NTP",
     title: "Ustawienia",
     system: "System",
     users: "Użytkownicy",
@@ -110,8 +118,8 @@ const translations = {
     linkSpeed: "Prędkość łącza",
     autoSpeed: "Automatyczna",
     speedMismatch:
-      "W trybie LACP porty GE0 i GE1 muszą mieć tę samą prędkość łącza.",
-    speedNote: "Niepotwierdzone zmiany zostaną cofnięte po 120 sekundach.",
+      "W tym trybie porty GE0 i GE1 muszą mieć tę samą prędkość łącza.",
+    trialNote: "Niepotwierdzone zmiany zostaną cofnięte po 120 sekundach.",
     console: "Konsola",
     switch: "Przełącznik",
     serial: "Konsola szeregowa",
@@ -144,8 +152,24 @@ const translations = {
     bondMode: "Tryb łączenia GE",
     independent: "Niezależne",
     activeBackup: "Active-backup",
-    bondWarning:
-      "Użyj tego samego profilu VLAN na obu portach GE. Dopasuj partnera LACP dla 802.3ad. Przy powrocie do trybu niezależnego odłącz drugi przewód, aby uniknąć pętli. GE0 jest główny w trybie active-backup. Niepotwierdzony test wycofa się po 120 sekundach.",
+    staticLag: "Statyczny LAG",
+    splitPreset: "Podziel węzły między GE0 i GE1",
+    splitPresetHelp:
+      "Przypisuje węzły 1 i 2 do GE0 (VLAN 1) oraz węzły 3 i 4 do GE1 (VLAN 30). W razie potrzeby zmień VLAN-y dostępowe w tabeli.",
+    splitNote:
+      "GE0 i GE1 wymagają oddzielnych sieci. Potwierdź podział przez GE0, zanim podłączysz GE1 do portu dostępowego w drugiej sieci. Dostęp do BMC pozostaje przez GE0. Awaria kabla odcina łącze danej grupy.",
+    splitExit: "Odłącz GE1 przed przetestowaniem konfiguracji bez podziału.",
+    splitConflict: "Usuń VLAN dostępowy GE1 z listy tagowanych VLAN-ów GE0.",
+    bondWarnings: {
+      independent:
+        "Odłącz przewód od GE1 przed przejściem do trybu niezależnego. W tym trybie podłączenie obu łączy do tej samej sieci może utworzyć pętlę.",
+      "active-backup":
+        "Użyj dwóch niezależnych portów przełącznika z tym samym profilem VLAN i pozostaw LACP wyłączone. GE0 jest łączem głównym.",
+      "802.3ad":
+        "Na podłączonym przełączniku dodaj oba porty do tej samej grupy LACP. Użyj tego samego profilu VLAN na obu portach GE.",
+      "balance-xor":
+        "Na podłączonym przełączniku dodaj oba porty do tego samego statycznego LAG. Użyj tego samego profilu VLAN na obu portach GE.",
+    },
     bondMismatch: "GE0 i GE1 muszą mieć identyczne profile VLAN.",
     off: "Nieaktywne",
     on: "Aktywne",
@@ -285,7 +309,11 @@ const translations = {
     header: "Aktualizacja oprogramowania BMC",
     fileInput: "Plik .tpu (zdalnie lub lokalnie):",
     checksumPending: "Obliczanie SHA-256…",
-    checksumFailed: "Nie udało się obliczyć SHA-256. Wybierz plik ponownie.",
+    checksumFailed:
+      "Nie udało się obliczyć SHA-256. Wpisz oczekiwaną sumę kontrolną lub zostaw pole puste, aby kontynuować bez niej.",
+    shaInput: "SHA-256 (opcjonalnie)",
+    checksumInvalid: "Wpisz sumę SHA-256 złożoną z 64 znaków szesnastkowych.",
+    checksumMismatch: "Wpisana suma SHA-256 nie zgadza się z wybranym plikiem.",
     submitButton: "Aktualizuj",
     ariaProgress: "Postęp aktualizacji oprogramowania",
     flashModalTitle: "Zaktualizować oprogramowanie?",

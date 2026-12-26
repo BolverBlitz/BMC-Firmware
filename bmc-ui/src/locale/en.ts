@@ -1,5 +1,12 @@
 const translations = {
   settings: {
+    bmcTime: "BMC time",
+    timeUnavailable: "BMC time is unavailable.",
+    ntpServer: "NTP server",
+    ntpHelp: "Enter a hostname or IP address. Leave blank to use pool.ntp.org.",
+    ntpSave: "Save NTP server",
+    ntpSaved: "NTP settings saved.",
+    ntpSaveFailed: "Could not save NTP settings",
     title: "Settings",
     system: "System",
     users: "Users",
@@ -105,8 +112,8 @@ const translations = {
     portSettings: "Ports / VLANs",
     linkSpeed: "Link speed",
     autoSpeed: "Automatic",
-    speedMismatch: "GE0 and GE1 must use the same link speed for LACP.",
-    speedNote: "Unconfirmed changes revert after 120 seconds.",
+    speedMismatch: "GE0 and GE1 must use the same link speed in this mode.",
+    trialNote: "Unconfirmed changes revert after 120 seconds.",
     console: "Console",
     switch: "Switch",
     serial: "Serial console",
@@ -139,8 +146,24 @@ const translations = {
     bondMode: "GE uplink mode",
     independent: "Standalone",
     activeBackup: "Active-backup",
-    bondWarning:
-      "Use the same VLAN profile on both ports. Match the LACP peer for 802.3ad. Disconnect the second cable before returning to standalone to avoid a loop. GE0 is primary in active-backup mode. An unconfirmed test rolls back automatically after 120 seconds.",
+    staticLag: "Static LAG",
+    splitPreset: "Split nodes between GE0 and GE1",
+    splitPresetHelp:
+      "Fills the port table with Node 1 and 2 on GE0 (VLAN 1) and Node 3 and 4 on GE1 (VLAN 30). Adjust the access VLANs below if needed.",
+    splitNote:
+      "GE0 and GE1 must carry different networks. Keep GE1 unplugged until you confirm the split over GE0, then connect it to an access port in the second network. BMC access stays on GE0. Each group loses its uplink if its cable fails.",
+    splitExit: "Unplug GE1 before testing a return from split uplinks.",
+    splitConflict: "Remove the GE1 access VLAN from GE0’s tagged VLANs.",
+    bondWarnings: {
+      independent:
+        "Unplug GE1 before switching to Standalone. Connecting both uplinks to the same network in this mode can create a loop.",
+      "active-backup":
+        "Use two independent switch ports with matching VLAN profiles and LACP disabled. GE0 is the primary uplink.",
+      "802.3ad":
+        "On the upstream switch, add both ports to the same LACP group and use the same VLAN profile on both GE ports.",
+      "balance-xor":
+        "On the upstream switch, add both ports to the same static LAG and use the same VLAN profile on both GE ports.",
+    },
     bondMismatch: "Bonded GE0 and GE1 must have identical VLAN profiles.",
     off: "Down",
     on: "Up",
@@ -278,7 +301,11 @@ const translations = {
     header: "Upgrade BMC firmware",
     fileInput: ".tpu file (remote or local):",
     checksumPending: "Calculating SHA-256…",
-    checksumFailed: "Could not calculate SHA-256. Select the file again.",
+    checksumFailed:
+      "Could not calculate SHA-256. Enter an expected checksum or leave the field blank to continue without one.",
+    shaInput: "SHA-256 (optional)",
+    checksumInvalid: "Enter a SHA-256 checksum with 64 hexadecimal characters.",
+    checksumMismatch: "The entered SHA-256 does not match the selected file.",
     submitButton: "Upgrade",
     ariaProgress: "Firmware upgrade progress",
     flashModalTitle: "Upgrade Firmware?",

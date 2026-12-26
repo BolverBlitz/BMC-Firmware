@@ -21,7 +21,7 @@ const builtinUser = {
   password_enabled: true,
   ssh_keys: [],
 };
-const state = { uploadDone: false, users: [builtinUser] };
+const state = { uploadDone: false, users: [builtinUser], ntpServer: null };
 
 const ABOUT = {
   boot_mode: "trial",
@@ -62,6 +62,7 @@ const server = createServer(async (req, res) => {
   if (req.method === "POST" && url.pathname === "/__reset") {
     state.uploadDone = false;
     state.users = [builtinUser];
+    state.ntpServer = null;
     return send(res, 200, { ok: true });
   }
 
@@ -71,6 +72,16 @@ const server = createServer(async (req, res) => {
 
   if (url.pathname === "/api/bmc/permissions") {
     return send(res, 200, { ...builtinUser.permissions, admin: true });
+  }
+  if (url.pathname === "/api/bmc/time") {
+    if (req.method === "PUT") {
+      const { ntp_server } = JSON.parse(body);
+      state.ntpServer = ntp_server || null;
+    }
+    return send(res, 200, {
+      unix_time_ms: Date.now() - 3_600_000,
+      ntp_server: state.ntpServer,
+    });
   }
   if (url.pathname === "/api/bmc/users") {
     if (req.method === "GET") return send(res, 200, state.users);

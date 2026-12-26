@@ -49,9 +49,9 @@ enabled=0
 
 # Linux bonding mode (aliases accepted):
 #   802.3ad | lacp          HW LAG offload on RTL8370MB (needs LACP upstream)
-#   active-backup | ha      software failover, primary ge0
+#   active-backup | ha      Linux failover, ASIC forwarding with net-dsa/0007
 #   balance-rr | rr         round-robin (software, lab use)
-#   balance-xor | xor       XOR hash (software)
+#   balance-xor | xor       static LAG (needs static LAG upstream)
 #   balance-tlb | tlb       adaptive TX load balancing
 #   balance-alb | alb       adaptive load balancing
 mode=802.3ad
@@ -60,7 +60,7 @@ miimon=100
 
 # Hash policy for 802.3ad, balance-xor, balance-tlb, balance-alb:
 #   layer2 | layer2+3 | layer3+4 | encap2+3 | encap3+4
-# HW LAG offload: 802.3ad + layer2 or layer2+3 only.
+# HW LAG offload: 802.3ad or balance-xor with layer2 or layer2+3.
 xmit_hash_policy=layer2+3
 
 # 802.3ad (LACP) options:

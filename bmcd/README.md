@@ -99,9 +99,16 @@ module whose operating system has shut down.
 `GET /api/bmc/switch` reports `linkSpeeds: true` when the daemon supports
 speed selection. The optional profile field `speeds` contains six entries in
 the order node1, node2, node3, node4, ge0, ge1. Each entry is `null` for
-automatic negotiation or a number in Mbit/s (10, 100, 1000). All-auto profiles
-omit the field. The live value in `links[].speed` can differ while negotiating
-and is null when the link is down.
+automatic negotiation or a number in Mbit/s (10, 100, 1000). Status responses
+and saved profiles omit the field when all ports use automatic negotiation.
+The live value in `links[].speed` can differ while negotiating and is null
+when the link is down.
+
+For `POST /api/bmc/switch/trial`, send the current profile as `base`.
+Omitting `next.speeds` preserves the configured speeds, including when a
+legacy client omits the field from both profiles. To reset every port to
+automatic negotiation, send `"speeds": [null, null, null, null, null, null]`
+in `next`. A single `null` or a partial array is invalid.
 
 Use the existing switch trial and decision endpoints even with VLAN filtering
 off. The daemon restricts advertised copper modes while keeping autonegotiation

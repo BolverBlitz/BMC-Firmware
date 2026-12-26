@@ -13,7 +13,11 @@ export function editRows(p: Profile) {
 }
 export function readRow(r: Row, idx: number): Port | null {
   const valid = (s: string) => /^[1-9][0-9]{0,3}$/.test(s) && Number(s) <= 4094;
-  if (!valid(r.native) || (idx >= 4 && r.native !== "1")) return null;
+  if (
+    !valid(r.native) ||
+    ((idx === 4 || (idx === 5 && r.trunk)) && r.native !== "1")
+  )
+    return null;
   const tags = r.trunk ? r.tags.split(",").map((v) => v.trim()) : [];
   if (
     tags.length > 32 ||

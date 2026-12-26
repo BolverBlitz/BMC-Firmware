@@ -54,8 +54,15 @@ fi
 if [[ $mode == full ]]; then
     test "$(cat "$linux/include/config/kernel.release")" = 6.18.50
     grep -aq tp2_qos_store "$linux/vmlinux"
-    ssh_config="$here/../../tp2bmc/board/tp2bmc/overlay/etc/ssh/sshd_config"
-    install -m 644 "$ssh_config" tree/etc/ssh/sshd_config
+    firmware_overlay="$here/../../tp2bmc/board/tp2bmc/overlay"
+    # Keep the bond setup and boot helpers in sync with the new DSA driver.
+    for helper in etc/init.d/S41bond-br0-dhcp etc/network/tp2-{bond-up,net-config,lag-bridge-fixup-refresh}.sh; do
+        install -m 755 "$firmware_overlay/$helper" "tree/$helper"
+    done
+    install -m 644 "$firmware_overlay/etc/ssh/sshd_config" tree/etc/ssh/sshd_config
+    install -m 644 "$firmware_overlay/etc/chrony.conf" tree/etc/chrony.conf
+    ntp_sources=usr/share/chrony/sources.d/bmc.sources
+    install -D -m 644 "$firmware_overlay/$ntp_sources" "tree/$ntp_sources"
     install -m 755 "$here/S93tp2qos" tree/etc/init.d/S93tp2qos
     mods=tree/lib/modules/6.18.50/kernel
     while read -r mod; do
