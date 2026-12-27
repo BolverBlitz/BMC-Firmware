@@ -2,9 +2,11 @@
 
 [OTA-Firmware bauen – Kurzanleitung auf Deutsch](OTA.md)
 
+> [!CAUTION]
+> For a fresh installation use the [2.4.0 SD installer](releases/2.4.0-linux7.3.11-br2026.11-91f69a72f9/README.md)
+> first, then update from the running NAND system.
+
 **Firmware 2.4.1** adds per-node permissions via [OTA for U-Boot 2026.10](releases/2.4.1-linux7.3.11-br2026.11/README.md).
-For a fresh installation use the [2.4.0 SD installer](releases/2.4.0-linux7.3.11-br2026.11-91f69a72f9/README.md)
-first, then update from the running NAND system.
 
 ![GitHub Workflow
 Status](https://img.shields.io/github/actions/workflow/status/turing-machines/BMC-firmware/build.yml?branch=master&style=for-the-badge)
