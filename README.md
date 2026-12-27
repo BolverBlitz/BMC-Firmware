@@ -11,6 +11,23 @@
 ![GitHub Workflow
 Status](https://img.shields.io/github/actions/workflow/status/turing-machines/BMC-firmware/build.yml?branch=master&style=for-the-badge)
 
+
+## **Features**
+- BMC CPU/RAM on UI
+- BMC Fan curve
+- Per node console
+- Usermanagment (Global or per Node)
+- Swich Traffic
+- Swich vLAN
+- Swich QoS & Limit
+- Swich Link Speed
+- Uplink LACP, Fallback Mode
+- Set your own NTP Server
+
+Running Kernel 7.3.11
+U-Boot 2026.10
+Buildroot 2026.11
+
 The Turing Pi is a compact AI & edge computing cluster purposed to run cloud
 stacks and AI inference at the edge. Find out more on our
 [website](https://turingpi.com).
