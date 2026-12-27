@@ -17,6 +17,31 @@ test.beforeEach(async ({ request, page }) => {
   await login(page);
 });
 
+test("BMC resources, running versions and source links are visible on mobile", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.goto("/info");
+  await expect(
+    page.getByRole("progressbar", { name: "CPU usage" })
+  ).toHaveAttribute("aria-valuenow", "25", { timeout: 7500 });
+  await expect(
+    page.getByRole("progressbar", { name: "RAM usage" })
+  ).toHaveAttribute("aria-valuenow", "50");
+  await expect(page.getByText("56 / 112 MiB")).toBeVisible();
+  await page.goto("/settings");
+  await expect(page.getByText("7.3.11", { exact: true })).toBeVisible();
+  await expect(page.getByText("2026.10", { exact: true })).toBeVisible();
+  const footer = page.locator("footer");
+  await expect(footer.getByText("BolverBlitz/BMC-Firmware")).toHaveAttribute(
+    "href",
+    "https://github.com/BolverBlitz/BMC-Firmware"
+  );
+  await expect(footer.locator('a[href*="/commit/"]')).toHaveText(
+    /^[0-9a-f]{10}$/
+  );
+});
+
 test("Settings displays the BMC clock and saves or resets the NTP server", async ({
   page,
 }) => {

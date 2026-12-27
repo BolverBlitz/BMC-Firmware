@@ -34,6 +34,8 @@ const ABOUT = {
   bmcd_version: "2.4.0", // daemon (Cargo version)
   buildtime: "2026-11-06 10:00:00-00:00",
   buildroot: "Buildroot 2026.08",
+  kernel: "7.3.11",
+  uboot: "2026.10",
 };
 
 const wrap = (result) => ({ response: [{ result }] });
@@ -169,6 +171,19 @@ const server = createServer(async (req, res) => {
   }
   if (opt === "get" && ty === "usb_node1") return send(res, 200, wrap(false));
   if (opt === "get" && ty === "cooling") return send(res, 200, wrap([]));
+  if (opt === "get" && ty === "resources") {
+    const ticks = Math.floor(Date.now() / 100);
+    return send(
+      res,
+      200,
+      wrap({
+        cpu_total_ticks: ticks * 4,
+        cpu_idle_ticks: ticks * 3,
+        ram_total_kib: 114688,
+        ram_used_kib: 57344,
+      })
+    );
+  }
   if (opt === "get" && ty === "temperature")
     return send(res, 200, wrap({ cpu_millicelsius: 48500 }));
   if (opt === "get" && ty === "info")

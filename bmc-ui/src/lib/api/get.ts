@@ -1,4 +1,5 @@
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
+import { useRef } from "react";
 
 import { useAxiosWithAuth } from "./_core";
 import { type APIResponse } from "./types";
@@ -31,6 +32,8 @@ export interface AboutTabResponse {
   /** Raw string from bmcd; converted to Date in useAboutTabData. */
   buildtime: string;
   buildroot: string;
+  kernel?: string | null;
+  uboot?: string | null;
 }
 
 export interface FlashStatus {
@@ -52,6 +55,51 @@ export interface InfoTabResponse {
 
 export interface TemperatureResponse {
   cpu_millicelsius: number | null;
+}
+
+export interface ResourceSample {
+  cpu_total_ticks: number | null;
+  cpu_idle_ticks: number | null;
+  ram_total_kib: number | null;
+  ram_used_kib: number | null;
+}
+
+export function cpuUsage(last: ResourceSample | null, now: ResourceSample) {
+  if (
+    last?.cpu_total_ticks == null ||
+    last.cpu_idle_ticks === null ||
+    now.cpu_total_ticks === null ||
+    now.cpu_idle_ticks === null
+  )
+    return null;
+  const total = now.cpu_total_ticks - last.cpu_total_ticks;
+  const idle = now.cpu_idle_ticks - last.cpu_idle_ticks;
+  return total > 0 && idle >= 0 && idle <= total
+    ? Math.round((100 * (total - idle)) / total)
+    : null;
+}
+
+export function useBmcResources() {
+  const api = useAxiosWithAuth();
+  const last = useRef<ResourceSample | null>(null);
+  return useQuery({
+    queryKey: ["bmcResources"],
+    refetchInterval: 3000,
+    gcTime: 0,
+    retry: false,
+    networkMode: "always",
+    queryFn: async ({ signal }) => {
+      const { data } = await api.get<APIResponse<ResourceSample>>("/bmc", {
+        params: { opt: "get", type: "resources" },
+        timeout: 2500,
+        signal,
+      });
+      const sample = data.response[0].result;
+      const cpu = cpuUsage(last.current, sample);
+      last.current = sample;
+      return { ...sample, cpu };
+    },
+  });
 }
 
 export interface FanCurve {

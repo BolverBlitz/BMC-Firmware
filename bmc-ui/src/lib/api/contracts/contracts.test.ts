@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { cpuUsage } from "@/lib/api/get";
 import { switchTrialBody } from "@/lib/api/hardware";
 import { resolveFlashOutcome } from "@/lib/flash-status";
 import { parseNodeNumber } from "@/lib/node-id";
@@ -12,6 +13,7 @@ import {
   passwordOnlyUsersFixture,
   powerFixture,
   resetSpeedsFixture,
+  resourceFixture,
   switchFixture,
   temperatureFixture,
   usbFixture,
@@ -20,6 +22,27 @@ import {
 } from "./bmcd-fixtures";
 
 describe("bmcd response contracts", () => {
+  it("measures CPU usage between valid samples, including zero and reset", () => {
+    const sample = resourceFixture;
+    expect(cpuUsage(null, sample)).toBeNull();
+    expect(cpuUsage(sample, sample)).toBeNull();
+    expect(cpuUsage(sample, { ...sample, cpu_total_ticks: 900 })).toBeNull();
+    expect(
+      cpuUsage(sample, {
+        ...sample,
+        cpu_total_ticks: 1100,
+        cpu_idle_ticks: 715,
+      })
+    ).toBe(25);
+    expect(
+      cpuUsage(sample, {
+        ...sample,
+        cpu_total_ticks: 1100,
+        cpu_idle_ticks: 740,
+      })
+    ).toBe(0);
+    expect(cpuUsage(sample, { ...sample, cpu_idle_ticks: null })).toBeNull();
+  });
   it("reports CPU temperature in millidegrees or null when unavailable", () => {
     expect(wrapResult(temperatureFixture).response[0].result).toEqual({
       cpu_millicelsius: 48500,
@@ -81,6 +104,8 @@ describe("bmcd response contracts", () => {
           "boot_mode",
           "trial_id",
           "buildroot",
+          "kernel",
+          "uboot",
           "buildtime",
           "hostname",
           "version",

@@ -15,7 +15,44 @@ von der SD werden nicht automatisch in den NAND übernommen.
 | `02-OTA-Trial/*Uboot2024-TRIAL.tpu` | Einmaliger NAND-Test mit dem vorhandenen U-Boot 2024.01. Das Skript wählt die Boardversion über `tpi_info` aus und setzt `tp2trial`. |
 | `03-NAND-Erase/*INSTALL-ERASE.img` | Separate SD-Neuinstallation einschließlich U-Boot 2026.10. **Formatiert den UBI-Bereich und löscht Einstellungen, Konten und Rückfallfirmware.** |
 
-### Empfohlener Weg mit dem vorhandenen NAND-Bootloader
+### Test-OTA nach der NAND-Installation mit U-Boot 2026.10
+
+Für ein Board mit **bereits installiertem U-Boot 2026.10** ist die Datei
+`*Uboot2026.10-<Commit>-TRIAL.tpu` vorgesehen. Sie aktualisiert die
+Systempartition mit Kernel, bmcd und WebUI. SPL und U-Boot bleiben erhalten.
+Der Installer `*INSTALL-ERASE.img` ist für eine vollständige Neuinstallation
+mit Datenverlust vorgesehen.
+
+1. Konfiguration sichern, Nodes herunterfahren und im NAND-System mit
+   `cat /proc/cmdline` die Angaben `ubi.block=0,rootfs` und `normalboot`
+   prüfen. Mit `sudo fw_printenv nextboot` prüfen, ob ein Startauftrag
+   aussteht. Ein fehlender Eintrag bei lesbarer Umgebung ist normal.
+   Bei einem Lesefehler zuerst die Ursache klären. `df -k /tmp` muss Platz
+   für die ganze Datei plus Reserve zeigen. `sudo ubinfo -a` muss 370 freie
+   oder ersetzbare LEBs ergeben. Das Update löscht inaktive Firmware-Volumes.
+2. Die zugehörige `.tpu.sha256` mit `sha256sum -c *.tpu.sha256` prüfen.
+   Als Administrator die `.tpu` in der WebUI als BMC-Update hochladen.
+   Der erste Start soll `ubi.block=0,rootfs_new` und `tp2trial` melden.
+3. Den Kurz-Hash im Footer mit dem Dateinamen vergleichen. Unter **Info**
+   RAM-Belegung und nach rund drei Sekunden die CPU-Auslastung prüfen.
+   Unter **Einstellungen** Kernel und U-Boot mit der Konsole abgleichen.
+   WebUI, SSH und Netzwerk testen. Erst dann **Dauerhaft übernehmen** wählen.
+   Ein Neustart ohne Übernahme lädt wieder das bisherige System. Änderungen
+   am gemeinsamen Overlay bleiben bestehen.
+
+Für den lokalen Nachbau benötigt das Skript das entpackte, auf dem Board
+geprüfte 2026.11-Installationsimage, das U-Boot-Buildverzeichnis wie unten
+beschrieben und das zum Checkout passende, gestripte ARM-Binary von bmcd.
+Es prüft die Basis per SHA-256 und erzeugt beide Varianten in einem neuen
+Ordner. Nur der Installer ist für die Weitergabe vorgesehen.
+
+```bash
+(cd bmc-ui && VITE_FIRMWARE_COMMIT="$(git rev-parse HEAD)" npm run build)
+bash scripts/package-nand-update.sh "$OUTPUT" "$INSTALLER" "$BMCD" \
+    bmc-ui/dist "dist/nand-$(git rev-parse --short=10 HEAD)"
+```
+
+### Vorbereitung für U-Boot 2024.01
 
 1. Konfiguration und wichtige Daten extern sichern. Rettungskarte und
    BMC-UART bereithalten. Nodes vor jedem BMC-Neustart sauber herunterfahren.

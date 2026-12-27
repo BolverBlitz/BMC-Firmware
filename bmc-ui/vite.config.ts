@@ -1,3 +1,5 @@
+import { execFileSync } from "node:child_process";
+
 import tailwindcss from "@tailwindcss/vite";
 import { TanStackRouterVite } from "@tanstack/router-vite-plugin";
 import react from "@vitejs/plugin-react-swc";
@@ -6,6 +8,21 @@ import { defineConfig, type Plugin } from "vite";
 import svgr from "vite-plugin-svgr";
 
 const target = process.env.CLUSTER_URL ?? "https://turingpi.local";
+
+function firmwareCommit() {
+  let sha = process.env.VITE_FIRMWARE_COMMIT;
+  if (!sha) {
+    try {
+      sha = execFileSync("git", ["rev-parse", "HEAD"], {
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "ignore"],
+      }).trim();
+    } catch {
+      return "";
+    }
+  }
+  return /^[\da-f]{40}$/i.test(sha) ? sha : "";
+}
 
 const PRODUCTION_CSP = [
   "default-src 'self'",
@@ -32,6 +49,9 @@ function productionCsp(): Plugin {
 
 // https://vitejs.dev/config/
 export default defineConfig({
+  define: {
+    "import.meta.env.VITE_FIRMWARE_COMMIT": JSON.stringify(firmwareCommit()),
+  },
   plugins: [
     react(),
     svgr(),

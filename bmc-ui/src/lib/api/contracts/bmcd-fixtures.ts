@@ -11,6 +11,7 @@ import type {
   FanCurve,
   FlashStatus,
   PowerTabResponse,
+  ResourceSample,
   TemperatureResponse,
   USBTabResponse,
 } from "@/lib/api/get";
@@ -26,6 +27,13 @@ export const bmcTimeFixture = {
 export const temperatureFixture = {
   cpu_millicelsius: 48500,
 } satisfies TemperatureResponse;
+
+export const resourceFixture = {
+  cpu_total_ticks: 1000,
+  cpu_idle_ticks: 640,
+  ram_total_kib: 114688,
+  ram_used_kib: 57344,
+} satisfies ResourceSample;
 
 export const fanCurveFixture = {
   enabled: false,
@@ -127,6 +135,8 @@ export const aboutFixture = {
   bmcd_version: "2.4.0",
   buildtime: "2026-11-06 10:00:00-00:00",
   buildroot: "Buildroot 2026.08",
+  kernel: "7.3.11",
+  uboot: "2026.10",
 } satisfies AboutTabResponse;
 
 /** `usb_mode_body`, legacy.rs. `node` is `NodeId::api_name` (`node1` … `node4`). */

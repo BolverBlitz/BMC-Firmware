@@ -18,7 +18,7 @@ use crate::app::bmc_application::NodeInfo;
 use crate::app::bmc_application::{BmcApplication, UsbConfig};
 use crate::app::bmc_info::{
     cpu_temperature_millicelsius, get_fs_stat, get_ipv4_address, get_mac_address,
-    get_net_interfaces, get_storage_info,
+    get_net_interfaces, get_storage_info, resources, uboot_release,
 };
 use crate::app::transfer_action::InitializeTransfer;
 use crate::app::transfer_action::UpgradeCommand;
@@ -282,6 +282,7 @@ async fn api_entry(
         ("usb_node1", true) => set_node1_usb_mode(bmc, query).await.into(),
         ("usb_node1", false) => get_node1_usb_mode(bmc).await.into(),
         ("info", false) => get_info().await.into(),
+        ("resources", false) => resources().await.into(),
         ("temperature", false) => get_temperature(Path::new("/sys/class/thermal"))
             .await
             .into(),
@@ -392,6 +393,16 @@ async fn get_about() -> impl Into<LegacyResponse> {
         build_time::build_time_utc!("%Y-%m-%d %H:%M:%S-00:00"),
         mode,
     );
+    let (kernel, uboot) = tokio::join!(
+        tokio::fs::read_to_string("/proc/sys/kernel/osrelease"),
+        tokio::fs::read_to_string("/proc/device-tree/chosen/u-boot,version")
+    );
+    body["kernel"] = json!(kernel
+        .ok()
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty()));
+    body["uboot"] = json!(uboot.ok().as_deref().and_then(uboot_release));
     body["trial_id"] = json!(boot.and_then(|b| b.trial_id));
     body
 }

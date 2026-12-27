@@ -41,6 +41,7 @@ const Progress = forwardRef<React.ElementRef<typeof Root>, ProgressProps>(
       <div className="relative">
         <Root
           ref={ref}
+          value={value}
           className={cn(
             "relative h-4 w-full overflow-hidden rounded-full bg-neutral-100 dark:bg-neutral-800",
             className

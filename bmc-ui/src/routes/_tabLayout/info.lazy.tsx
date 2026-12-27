@@ -1,6 +1,6 @@
 import { createLazyFileRoute } from "@tanstack/react-router";
 import { filesize } from "filesize";
-import { Thermometer } from "lucide-react";
+import { Cpu, MemoryStick, Thermometer } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -14,6 +14,7 @@ import { Slider } from "@/components/ui/slider";
 import { useToast } from "@/hooks/use-toast";
 import { useBackupMutation } from "@/lib/api/file";
 import {
+  useBmcResources,
   useBmcTemperature,
   useCoolingDevicesQuery,
   useFanCurveQuery,
@@ -48,6 +49,92 @@ export const Route = createLazyFileRoute("/_tabLayout/info")({
   errorComponent: () => <div>Error loading Info</div>,
   pendingComponent: InfoSkeleton,
 });
+
+function BmcResources() {
+  const { t, i18n } = useTranslation();
+  const { data, isError, isPending } = useBmcResources();
+  const total = data?.ram_total_kib;
+  const used = data?.ram_used_kib;
+  const memory =
+    !isError &&
+    typeof total === "number" &&
+    total > 0 &&
+    typeof used === "number" &&
+    used >= 0 &&
+    used <= total
+      ? {
+          percent: Math.round((100 * used) / total),
+          detail:
+            [used, total]
+              .map((kib) =>
+                (kib / 1024).toLocaleString(i18n.language, {
+                  maximumFractionDigits: 1,
+                })
+              )
+              .join(" / ") + " MiB",
+        }
+      : null;
+  const metrics = [
+    {
+      name: t("info.cpuUsage"),
+      icon: Cpu,
+      detail: t("info.allCores"),
+      percent: isError ? null : data?.cpu,
+      pending:
+        isPending ||
+        (!isError && data?.cpu === null && data.cpu_total_ticks != null),
+    },
+    {
+      name: t("info.ramUsage"),
+      icon: MemoryStick,
+      percent: memory?.percent,
+      detail: memory?.detail,
+      pending: isPending,
+    },
+  ];
+  return (
+    <section aria-labelledby="bmc-resources">
+      <h3 id="bmc-resources" className="mb-4 text-lg font-bold">
+        {t("info.resources")}
+      </h3>
+      <div className="grid gap-4 sm:grid-cols-2">
+        {metrics.map(({ name, icon: Icon, percent, detail, pending }) => (
+          <div
+            key={name}
+            className="rounded-xl border border-neutral-200 p-4 dark:border-neutral-700"
+          >
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-2 font-semibold">
+                <Icon className="size-4" aria-hidden="true" />
+                {name}
+              </span>
+              <span className="font-semibold tabular-nums">
+                {percent != null
+                  ? `${percent}%`
+                  : pending
+                    ? "…"
+                    : t("info.temperatureUnavailable")}
+              </span>
+            </div>
+            {percent != null ? (
+              <Progress
+                className="h-2"
+                aria-label={name}
+                value={percent}
+                warningOnHigh
+              />
+            ) : (
+              <div className="h-2 rounded-full bg-neutral-100 dark:bg-neutral-800" />
+            )}
+            <div className="mt-2 text-xs text-neutral-600 tabular-nums dark:text-neutral-400">
+              {detail ?? "—"}
+            </div>
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
 
 function BmcTemperature() {
   const { t, i18n } = useTranslation();
@@ -159,6 +246,7 @@ function Info() {
 
   return (
     <TabView>
+      <BmcResources />
       <div>
         <div className="mb-6 text-lg font-bold">{t("info.userStorage")}</div>
         <div className="space-y-4">

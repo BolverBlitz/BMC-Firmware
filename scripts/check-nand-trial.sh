@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Test the U-Boot 2024 trial convention without touching any UBI volume.
+# Test the trial convention without touching any UBI volume.
 set -euo pipefail
 ota=$(realpath "${1:?expected a trial OTA}")
 repo=$(cd "$(dirname "$0")/.." && pwd)
@@ -8,8 +8,12 @@ trap 'rm -rf -- "$work"' EXIT
 cd "$work"
 fsck.erofs --extract=trial "$ota"
 cmp "$repo/tp2bmc/board/tp2bmc/overlay/etc/init.d/S99postupdate" trial/etc/init.d/S99postupdate
-echo "5fc68385978ef8d5456c99a924ddfa9ad101521ed2d0ddbf2b00c128c9354ec9  trial/boot/boot.scr.uimg" | sha256sum -c -
 tail -c +73 trial/boot/boot.scr.uimg > boot.cmd
+case ${2:-2024} in
+    2024) echo "5fc68385978ef8d5456c99a924ddfa9ad101521ed2d0ddbf2b00c128c9354ec9  trial/boot/boot.scr.uimg" | sha256sum -c - ;;
+    2026.10) cmp "$repo/tp2bmc/board/tp2bmc/nand-trial.scr" boot.cmd ;;
+    *) exit 2 ;;
+esac
 test -s trial/lib/modules/7.3.11/updates/rockusb.ko
 test -s trial/srv/bmcd/www/index.html
 test -x trial/usr/bin/bmcd
@@ -39,6 +43,10 @@ for hw in v2.5.1 v2.5.2; do
      if [ "$bootmode" = postupdate ]; then distro_bootpart=rootfs_new; marker=tp2trial; fi
      suffix='#locked'
      if [ "$unlocked" = yes ]; then suffix=''; fi
+     if [ "$1" = 2026.10 ]; then
+      tpi_fit_config=
+      if [ "$probe" = ok ]; then tpi_fit_config="config-$hw"; fi
+     fi
      : >result
      . ./boot.cmd
      if test "$probe" = fail || test "$loading" = fail; then
@@ -55,7 +63,7 @@ for hw in v2.5.1 v2.5.2; do
 done
 echo '48 shell mock boot paths OK'
 SH
-bash ./check-boot.sh
+bash ./check-boot.sh "${2:-2024}"
 mkdir -p mock/sys/class/block/ubiblock0_1 mock/sys/class/ubi/ubi0/ubi0_1 mock/sys/class/ubi/ubi0/ubi0_3 mock/bin
 echo rootfs_new >mock/sys/class/ubi/ubi0/ubi0_1/name
 echo rootfs >mock/sys/class/ubi/ubi0/ubi0_3/name

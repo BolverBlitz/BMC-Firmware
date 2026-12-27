@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: GPL-2.0+
+# U-Boot 2026.10 selects the FIT configuration from the board EEPROM.
+# Only a one-shot boot of rootfs_new may offer manual confirmation.
+if test "${devtype}" = ubi && test "${devnum}" = 0 && test -n "${tpi_fit_config}"; then
+    setenv bootargs loglevel=4 cma=8M init=/sbin/preinit rootwait=5 ubi.mtd=ubi ubi.block=${devnum},${distro_bootpart} root=254:0
+    if test "${bootmode}" = postupdate && test "${distro_bootpart}" = rootfs_new; then
+        setenv bootargs ${bootargs} tp2trial
+    elif test "${bootmode}" = safemode; then
+        setenv bootargs ${bootargs} safemode
+    else
+        setenv bootargs ${bootargs} normalboot
+    fi
+    if load ${devtype} ${devnum}:${distro_bootpart} ${loadaddr} /boot/turing-pi2.itb; then
+        setenv fit_boot_args "${loadaddr}#${tpi_fit_config}"
+        if env exists boot_unlocked; then
+            echo "disabling write protection.."
+        else
+            setenv fit_boot_args "${fit_boot_args}#locked"
+        fi
+        bootm ${fit_boot_args}
+    fi
+fi

@@ -75,6 +75,12 @@ export default function SystemAbout() {
         <TableItem term={t("about.buildrootRelease")}>
           {data.buildroot}
         </TableItem>
+        <TableItem term={t("about.kernel")}>
+          {data.kernel ?? t("info.temperatureUnavailable")}
+        </TableItem>
+        <TableItem term={t("about.uboot")}>
+          {data.uboot ?? t("info.temperatureUnavailable")}
+        </TableItem>
         <TableItem term={t("about.apiVersion")}>{`v${data.api}`}</TableItem>
         <TableItem term={t("about.bmcUI")}>{`v${version}`}</TableItem>
       </dl>
