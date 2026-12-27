@@ -3,7 +3,12 @@ import { useTranslation } from "react-i18next";
 
 import { Button } from "@/components/ui/button";
 import { useAxiosWithAuth } from "@/lib/api/_core";
-import { type QosPort, useQos } from "@/lib/api/metrics";
+import { type QosPort, type QosState, useQos } from "@/lib/api/metrics";
+import {
+  canConfigurePort,
+  nodeIndices,
+  type UserPermissions,
+} from "@/lib/api/users";
 import { cn } from "@/lib/utils";
 interface Row {
   name: string;
@@ -31,7 +36,12 @@ function toKbit(value: string) {
   const rate = Number(value);
   return rate > 0 ? Math.max(1, Math.round(rate * 1000)) : 0;
 }
-export function SwitchQos({ canEdit }: { canEdit: boolean }) {
+export function SwitchQos({ permissions }: { permissions: UserPermissions }) {
+  const canEdit = nodeIndices.some((i) => canConfigurePort(permissions, i));
+  const [submitted, setSubmitted] = useState<{
+    id: string;
+    ports: number[];
+  } | null>(null);
   const { t } = useTranslation();
   const query = useQos(true);
   const api = useAxiosWithAuth();
@@ -39,6 +49,11 @@ export function SwitchQos({ canEdit }: { canEdit: boolean }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
   const data = query.data;
+  const canDecide =
+    permissions.network ||
+    (submitted?.id === data?.id &&
+      !!submitted &&
+      submitted.ports.every((i) => canConfigurePort(permissions, i)));
   const rows =
     (!canEdit || data?.pending ? null : draft) ??
     data?.ports.map(display) ??
@@ -60,7 +75,7 @@ export function SwitchQos({ canEdit }: { canEdit: boolean }) {
     setBusy(true);
     setError(false);
     try {
-      await api.post(
+      const result = await api.post<QosState>(
         "/bmc/switch/qos",
         action === "test"
           ? {
@@ -73,6 +88,20 @@ export function SwitchQos({ canEdit }: { canEdit: boolean }) {
             }
           : { action, id: data?.id }
       );
+      if (action === "test" && result.data.pending && data) {
+        const ports = data.ports.flatMap((p, i) => {
+          const next = result.data.ports[i];
+          return next &&
+            (next.priority !== p.priority ||
+              next.ingress !== p.ingress ||
+              next.egress !== p.egress)
+            ? [i]
+            : [];
+        });
+        setSubmitted({ id: result.data.id, ports });
+      } else {
+        setSubmitted(null);
+      }
       setDraft(null);
       await query.refetch();
     } catch {
@@ -103,13 +132,13 @@ export function SwitchQos({ canEdit }: { canEdit: boolean }) {
           {t("metrics.qosPending", { seconds: data.seconds })}
           <div className="mt-2 flex gap-2">
             <Button
-              disabled={!canEdit || busy}
+              disabled={!canDecide || busy}
               onClick={() => void send("revert")}
             >
               {t("hardware.revert")}
             </Button>
             <Button
-              disabled={!canEdit || busy}
+              disabled={!canDecide || busy}
               onClick={() => void send("confirm")}
             >
               {t("hardware.save")}
@@ -148,7 +177,12 @@ export function SwitchQos({ canEdit }: { canEdit: boolean }) {
                   field,
                   !valid(r.ingress) && "border-red-500 ring-1 ring-red-500"
                 )}
-                disabled={!canEdit || !data.supported || busy || data.pending}
+                disabled={
+                  !canConfigurePort(permissions, i) ||
+                  !data.supported ||
+                  busy ||
+                  data.pending
+                }
                 min="0"
                 max="1000"
                 step="any"
@@ -169,7 +203,12 @@ export function SwitchQos({ canEdit }: { canEdit: boolean }) {
                   field,
                   !valid(r.egress) && "border-red-500 ring-1 ring-red-500"
                 )}
-                disabled={!canEdit || !data.supported || busy || data.pending}
+                disabled={
+                  !canConfigurePort(permissions, i) ||
+                  !data.supported ||
+                  busy ||
+                  data.pending
+                }
                 min="0"
                 max="1000"
                 step="any"
@@ -186,7 +225,12 @@ export function SwitchQos({ canEdit }: { canEdit: boolean }) {
               <select
                 aria-label={name(r.name) + " " + t("metrics.priority")}
                 className={field}
-                disabled={!canEdit || !data.supported || busy || data.pending}
+                disabled={
+                  !canConfigurePort(permissions, i) ||
+                  !data.supported ||
+                  busy ||
+                  data.pending
+                }
                 value={r.priority}
                 onChange={(e) => edit(i, "priority", e.target.value)}
               >

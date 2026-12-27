@@ -45,8 +45,9 @@ New Linux accounts have their own home directory and group. The built-in
 Only `root` and `turing` grant or revoke permissions at creation or through
 `PUT /api/bmc/users/{username}/permissions`. The user list and create/update
 requests use a separate `manage_users` boolean and a `permissions` object with
-four booleans. Omitting the object on update preserves the existing rights.
-`GET /api/bmc/permissions` returns the authenticated account's four flags and
+four global booleans and an optional `nodes` array. Omitting the object on
+update preserves existing rights. Supplying it replaces the entire grant.
+`GET /api/bmc/permissions` returns the authenticated account's rights and
 `admin` at the top level.
 
 - `node_firmware` allows module flashing and USB routing, boot and mass storage.
@@ -58,6 +59,32 @@ four booleans. Omitting the object on update preserves the existing rights.
   and baud changes. Revocation disconnects existing console sessions.
 - `network` allows network reset and changes to link speeds, VLANs, bonding and QoS. Switch
   status, counters, MAC addresses and QoS settings remain readable.
+
+The four entries of `nodes` correspond to Node 1 through Node 4 in order.
+For example, the following account can switch Node 1 on and off, read Node 2's
+serial output and configure Node 3's network port.
+
+```json
+{
+  "node_firmware": false, "node_power": false, "node_terminal": false, "network": false,
+  "nodes": [
+    { "power": true,  "terminal_read": false, "network": false },
+    { "power": false, "terminal_read": true,  "network": false },
+    { "power": false, "terminal_read": false, "network": true  },
+    { "power": false, "terminal_read": false, "network": false }
+  ]
+}
+```
+
+Global rights take precedence. An absent array grants no additional access.
+Node power excludes reset and BMC reboot. A multi-node request must be allowed
+for every target. Read-only access covers UART reads and serial WebSocket
+output, including history. Only global terminal access allows input and
+baud changes. Network access covers port speed, native and tagged VLANs
+when filtering is enabled, and supported QoS limits and priority. Both trial
+and confirmation check all changed ports. GE0, GE1, bonding, bridge filtering
+and network reset require global network access. A user who controls a node's
+VLAN memberships can join networks carried by the switch.
 
 On first use, bmcd snapshots existing accounts with all four rights into
 `/etc/bmcd/user-permissions.json`. New accounts default to none. The daemon

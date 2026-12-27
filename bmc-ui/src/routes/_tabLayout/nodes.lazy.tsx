@@ -81,13 +81,19 @@ const NodeRow = (
   const { mutate: mutateResetNode, isPending: isPendingReset } =
     useResetNodeMutation();
   const canControl =
-    permissions.node_power &&
+    (permissions.node_power ||
+      !!permissions.nodes?.[props.nodeId - 1]?.power) &&
     powerOn !== null &&
     !isPendingPower &&
     !isPendingReset;
 
   // A change from another client must not reverse the action being confirmed.
-  if (dialog !== null && (!canControl || powerOn !== (dialog !== "on"))) {
+  if (
+    dialog !== null &&
+    (!canControl ||
+      (dialog === "reset" && !permissions.node_power) ||
+      powerOn !== (dialog !== "on"))
+  ) {
     setDialog(null);
   }
 
@@ -140,7 +146,7 @@ const NodeRow = (
   };
 
   const resetNode = () => {
-    if (!canControl || !powerOn) return;
+    if (!permissions.node_power || !canControl || !powerOn) return;
     setDialog(null);
     mutateResetNode(props.nodeId - 1, {
       onSuccess: () => {
@@ -196,7 +202,7 @@ const NodeRow = (
               type="button"
               variant="destructive"
               onClick={handleResetClick}
-              disabled={!canControl || !powerOn}
+              disabled={!permissions.node_power || !canControl || !powerOn}
               isLoading={isPendingReset}
             >
               {t("nodes.restartButton")}

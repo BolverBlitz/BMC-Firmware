@@ -16,7 +16,12 @@ import {
 import { Input } from "@/components/ui/input";
 import { useToast } from "@/hooks/use-toast";
 import { errorText } from "@/lib/api/error-text";
-import { type BmcUser, useUserMutation, useUsersQuery } from "@/lib/api/users";
+import {
+  type BmcUser,
+  nodeIndices,
+  useUserMutation,
+  useUsersQuery,
+} from "@/lib/api/users";
 
 export const Route = createLazyFileRoute("/_tabLayout/settings/users")({
   component: Users,
@@ -27,6 +32,12 @@ const accessKeys = [
   "node_power",
   "node_terminal",
   "network",
+] as const;
+
+const nodeActions = [
+  ["power", "node_power", "powerToggle"],
+  ["terminal_read", "node_terminal", "terminalRead"],
+  ["network", "network", "nodePort"],
 ] as const;
 
 type UserAction =
@@ -69,17 +80,6 @@ function Users() {
                 <div>
                   <p className="font-semibold">{user.username}</p>
                   <div className="flex flex-wrap gap-x-3 gap-y-1 text-sm text-neutral-600 dark:text-neutral-400">
-                    {user.manage_users && (
-                      <span className="font-medium text-emerald-800 dark:text-emerald-300">
-                        {t("settings.manageUsers")}
-                      </span>
-                    )}
-                    {accessKeys.map(
-                      (key) =>
-                        user.permissions?.[key] && (
-                          <span key={key}>{t(`settings.${key}`)}</span>
-                        )
-                    )}
                     {!user.password_enabled && (
                       <span>{t("settings.sshOnly")}</span>
                     )}
@@ -163,6 +163,7 @@ function UserDialog({
   const mutation = useUserMutation();
   const [error, setError] = useState("");
   const user = "user" in action ? action.user : undefined;
+  const [globals, setGlobals] = useState(user?.permissions);
   const [sshOnly, setSshOnly] = useState(
     canManageKeys && !!user && !user.builtin && !user.password_enabled
   );
@@ -188,7 +189,15 @@ function UserDialog({
     const username = user?.username ?? text("account-name").trim();
     const password = sshOnly ? undefined : text("account-password");
     const manage_users = canDelegate && form.has("manage-users");
+    const nodes = nodeIndices.map((i) => ({
+      power: canDelegate && form.has(`power-${i}`),
+      terminal_read: canDelegate && form.has(`terminal_read-${i}`),
+      network: canDelegate && form.has(`network-${i}`),
+    }));
     const permissions = {
+      ...(nodes.some((n) => n.power || n.terminal_read || n.network) && {
+        nodes,
+      }),
       node_firmware: canDelegate && form.has("node_firmware"),
       node_power: canDelegate && form.has("node_power"),
       node_terminal: canDelegate && form.has("node_terminal"),
@@ -272,6 +281,9 @@ function UserDialog({
                       {t("settings.permissions")}
                     </legend>
                   )}
+                  <h3 className="text-sm font-semibold">
+                    {t("settings.globalPermissions")}
+                  </h3>
                   <div className="grid gap-x-4 gap-y-2 sm:grid-cols-2">
                     {accessKeys.map((key) => (
                       <div key={key}>
@@ -280,7 +292,17 @@ function UserDialog({
                             type="checkbox"
                             name={key}
                             aria-describedby={key + "-help"}
-                            defaultChecked={user?.permissions?.[key] ?? false}
+                            checked={globals?.[key] ?? false}
+                            onChange={(event) =>
+                              setGlobals({
+                                node_firmware: false,
+                                node_power: false,
+                                node_terminal: false,
+                                network: false,
+                                ...globals,
+                                [key]: event.target.checked,
+                              })
+                            }
                           />
                           {t(`settings.${key}`)}
                         </label>
@@ -292,6 +314,59 @@ function UserDialog({
                         </p>
                       </div>
                     ))}
+                  </div>
+                  <div className="border-y border-neutral-200 py-3 dark:border-neutral-700">
+                    <table className="w-full text-center text-sm">
+                      <caption className="mb-1 text-left font-semibold">
+                        {t("settings.nodePermissions")}
+                      </caption>
+                      <thead>
+                        <tr>
+                          <th scope="col" className="text-left">
+                            {t("navigation.nodes")}
+                          </th>
+                          {nodeIndices.map((i) => (
+                            <th scope="col" key={i} className="w-10">
+                              {i + 1}
+                            </th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {nodeActions.map(([key, global, label]) => (
+                          <tr key={key}>
+                            <th
+                              scope="row"
+                              className="py-1.5 text-left font-normal"
+                            >
+                              {t(`settings.${label}`)}
+                            </th>
+                            {nodeIndices.map((i) => (
+                              <td key={i}>
+                                <input
+                                  type="checkbox"
+                                  className="size-4 align-middle"
+                                  name={`${key}-${i}`}
+                                  aria-label={
+                                    t("nodes.node", { nodeId: i + 1 }) +
+                                    " · " +
+                                    t(`settings.${label}`)
+                                  }
+                                  disabled={globals?.[global]}
+                                  defaultChecked={
+                                    user?.permissions?.nodes?.[i]?.[key] ??
+                                    false
+                                  }
+                                />
+                              </td>
+                            ))}
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                    <p className="mt-1 text-xs text-neutral-600 dark:text-neutral-400">
+                      {t("settings.nodePermissionsHelp")}
+                    </p>
                   </div>
                   <label className="flex items-center gap-2 text-sm font-medium">
                     <input

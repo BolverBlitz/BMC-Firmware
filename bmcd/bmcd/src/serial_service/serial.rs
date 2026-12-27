@@ -173,8 +173,37 @@ mod tests {
                 if tag==0x82 {output.extend(data);} else {assert_eq!(tag,0x89);}
             }
             assert_eq!(output,b"boot");
-            revoke(Rights::default());
+            // Downgrading a writer must close the original socket even if reads remain allowed.
+            let mut reader = Rights::default();
+            reader.nodes[2].terminal_read = true;
+            revoke(reader);
             let mut end = [0; 128];
+            while socket.read(&mut end).await.unwrap() != 0 {}
+            let mut blocked = tokio::net::TcpStream::connect(addr).await.unwrap();
+            blocked.write_all(headers.replace("node=2", "node=1").as_bytes()).await.unwrap();
+            let mut status = [0; 12];
+            blocked.read_exact(&mut status).await.unwrap();
+            assert_eq!(&status, b"HTTP/1.1 403");
+            let mut socket = tokio::net::TcpStream::connect(addr).await.unwrap();
+            socket.write_all(headers.as_bytes()).await.unwrap();
+            let mut head = vec![];
+            while !head.ends_with(b"\r\n\r\n") { head.push(socket.read_u8().await.unwrap()); }
+            assert!(head.starts_with(b"HTTP/1.1 101"));
+            // A read-only connection can receive history but cannot send text or binary to the PTY.
+            let mut received = vec![];
+            while received.len() < 4 {
+                let tag = socket.read_u8().await.unwrap();
+                let len = socket.read_u8().await.unwrap();
+                let mut data = vec![0; len as usize];
+                socket.read_exact(&mut data).await.unwrap();
+                if tag == 0x82 { received.extend(data); }
+            }
+            assert_eq!(received, b"boot");
+            for tag in [0x81, 0x82] {
+                socket.write_all(&[tag, 0x81, 1, 2, 3, 4, b'x' ^ 1]).await.unwrap();
+            }
+            assert!(tokio::time::timeout(Duration::from_millis(150), masters[2].read_u8()).await.is_err());
+            revoke(Rights::default());
             while socket.read(&mut end).await.unwrap() != 0 {}
         }).await.expect("serial upgrade or byte transfer timed out");
         handle.stop(false).await;

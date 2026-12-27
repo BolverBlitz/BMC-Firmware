@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { cpuUsage } from "@/lib/api/get";
 import { switchTrialBody } from "@/lib/api/hardware";
+import { canConfigurePort, terminalNodes } from "@/lib/api/users";
 import { resolveFlashOutcome } from "@/lib/flash-status";
 import { parseNodeNumber } from "@/lib/node-id";
 
@@ -14,6 +15,7 @@ import {
   powerFixture,
   resetSpeedsFixture,
   resourceFixture,
+  scopedPermissionsFixture,
   switchFixture,
   temperatureFixture,
   usbFixture,
@@ -76,6 +78,16 @@ describe("bmcd response contracts", () => {
   it("wraps results as { response: [{ result }] }", () => {
     const body = wrapResult(aboutFixture);
     expect(body.response[0].result).toEqual(aboutFixture);
+  });
+
+  it("limits console and switch access to delegated nodes", () => {
+    const rights = scopedPermissionsFixture;
+    expect(terminalNodes(rights)).toEqual([1]);
+    expect(
+      [0, 1, 2, 3, 4, 5].filter((i) => canConfigurePort(rights, i))
+    ).toEqual([2]);
+    expect(terminalNodes(currentPermissionsFixture)).toEqual([0, 1, 2, 3]);
+    expect(canConfigurePort(currentPermissionsFixture, 5)).toBe(true);
   });
 
   it("uses the same four rights for the session and both account formats", () => {

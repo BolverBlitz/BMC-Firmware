@@ -464,8 +464,10 @@ test("stock sshd allows password accounts without managed keys", async ({
   await dialog.getByLabel("Node Power").check();
   await dialog.getByLabel("Node Terminal").check();
   await dialog.getByRole("button", { name: "Save" }).click();
-  await expect(row.getByText("Manage users", { exact: true })).toBeVisible();
+  await expect(dialog).toHaveCount(0);
+  await expect(row).not.toContainText(/Manage users|Node Power|Node Terminal/);
   await row.getByRole("button", { name: "Permissions" }).click();
+  await expect(dialog.getByLabel("Manage users")).toBeChecked();
   await expect(dialog.getByLabel("Node Power")).toBeChecked();
   await expect(dialog.getByLabel("Node Terminal")).toBeChecked();
   await expect(dialog.getByLabel("Network", { exact: true })).not.toBeChecked();
@@ -475,11 +477,15 @@ test("stock sshd allows password accounts without managed keys", async ({
   await dialog.getByLabel("Network", { exact: true }).check();
   await dialog.getByLabel("Manage users").uncheck();
   await dialog.getByRole("button", { name: "Save" }).click();
-  await expect(row.getByText("Manage users", { exact: true })).toHaveCount(0);
-  await expect(row.getByText("Node Power")).toBeVisible();
-  await expect(row.getByText("Node Firmware")).toBeVisible();
-  await expect(row.getByText("Network")).toBeVisible();
-  await expect(row.getByText("Node Terminal")).toHaveCount(0);
+  await expect(dialog).toHaveCount(0);
+  await expect(row).not.toContainText(/Node Power|Node Firmware|Network/);
+  await row.getByRole("button", { name: "Permissions" }).click();
+  await expect(dialog.getByLabel("Manage users")).not.toBeChecked();
+  await expect(dialog.getByLabel("Node Terminal")).not.toBeChecked();
+  await expect(dialog.getByLabel("Node Power")).toBeChecked();
+  await expect(dialog.getByLabel("Node Firmware")).toBeChecked();
+  await expect(dialog.getByLabel("Network", { exact: true })).toBeChecked();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
   await expect(row.getByText(/SSH public keys|Managed SSH keys/)).toHaveCount(
     0
   );
@@ -734,6 +740,71 @@ test("node switches follow live power and clear stale readings", async ({
   await expect(restarts.nth(1)).toBeDisabled();
   unavailable = false;
   await expect(two).toBeChecked({ timeout: 7000 });
+});
+
+test("per-node permissions round-trip and restrict power and console access", async ({
+  page,
+}) => {
+  await page.goto("/settings/users");
+  await page.getByRole("button", { name: "Add user" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Username").fill("scoped");
+  await dialog.getByLabel("New password").fill("scoped password");
+  const labels = [
+    "Node 1 · Power on/off",
+    "Node 2 · Read-only terminal",
+    "Node 3 · Network port",
+  ];
+  for (const label of labels) await dialog.getByLabel(label).check();
+  const created = page.waitForRequest(
+    (req) => req.method() === "POST" && req.url().endsWith("/bmc/users")
+  );
+  await dialog.getByRole("button", { name: "Save" }).click();
+  interface GrantRequest {
+    permissions: {
+      nodes: { power: boolean; terminal_read: boolean; network: boolean }[];
+    };
+  }
+  const { permissions } = (await created).postDataJSON() as GrantRequest;
+  expect(permissions.nodes[2]).toEqual({
+    power: false,
+    terminal_read: false,
+    network: true,
+  });
+  const row = page.getByRole("listitem").filter({ hasText: "scoped" });
+  await expect(row).toBeVisible();
+  await expect(row).not.toContainText(
+    /Power on\/off|Read-only terminal|Network port/
+  );
+  await row.getByRole("button", { name: "Permissions" }).click();
+  for (const label of labels)
+    await expect(dialog.getByLabel(label)).toBeChecked();
+  await dialog.getByLabel("Network", { exact: true }).check();
+  await expect(dialog.getByLabel(labels[2])).toBeDisabled();
+  await dialog.getByLabel("Network", { exact: true }).uncheck();
+  await dialog.getByLabel("Node 4 · Power on/off").check();
+  const updated = page.waitForRequest("**/users/scoped/permissions");
+  await dialog.getByRole("button", { name: "Save" }).click();
+  const update = (await updated).postDataJSON() as GrantRequest;
+  expect(update.permissions.nodes[3].power).toBe(true);
+  await expect(dialog).toHaveCount(0);
+  await page.route("**/api/bmc/permissions", (route) =>
+    route.fulfill({ json: { ...permissions, admin: false } })
+  );
+  await page.goto("/nodes");
+  await expect(page.getByLabel("Toggle node 1 power")).toBeEnabled();
+  await expect(page.getByLabel("Toggle node 2 power")).toBeDisabled();
+  await page.goto("/console");
+  await expect(
+    page.getByRole("button", { name: "Node 2", exact: true })
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Node 1", exact: true })
+  ).toHaveCount(0);
+  await expect(page.getByText("Read-only terminal")).toBeVisible();
+  await expect(
+    page.locator("button[aria-pressed]").filter({ hasText: /input/i })
+  ).toHaveCount(0);
 });
 
 test("node actions, USB, console and network reset respect the signed-in account", async ({

@@ -73,8 +73,38 @@ set_links() {
     [ -n "${TP2_LINK_WORKER:-}" ] || return 0
     "$TP2_LINK_WORKER" --switch-links "$1"
 }
+node_vlans() {
+    # bmcd supplies a list of changed nodes and canonical, validated INI files.
+    # Read the live memberships so rollback also works after a partial apply.
+    profile=$1
+    for dev in $TP2_NODE_VLANS; do
+        case "$dev" in node[1-4]) ;; *) return 1 ;; esac
+        values=$(awk -F= -v section="[port.$dev]" '
+            /^\[/ { active = ($0 == section); next }
+            active && /^(vlan|native|vlans)=/ { gsub(/,/, " ", $2); print $2 }
+        ' "$profile") || return 1
+        set -- $values
+        [ "$#" -gt 0 ] || return 1
+        live=$(bridge vlan show dev "$dev") || return 1
+        for vid in $(printf '%s\n' "$live" | awk -v dev="$dev" '
+            $1 == dev && $2 ~ /^[0-9]+$/ { print $2 }
+            $1 ~ /^[0-9]+$/ { print $1 }
+        '); do
+            bridge vlan del dev "$dev" vid "$vid" || return 1
+        done
+        bridge vlan add dev "$dev" vid "$1" pvid untagged || return 1
+        shift
+        for vid in "$@"; do
+            bridge vlan add dev "$dev" vid "$vid" || return 1
+        done
+    done
+}
 run_profile() {
     mode=$(bond_mode "$1")
+    if [ -n "${TP2_NODE_VLANS:-}" ]; then
+        node_vlans "$1" || return 1
+        return 0
+    fi
     if [ "${TP2_LINKS_ONLY:-0}" = 1 ]; then
         if [ "$1" = new ]; then bond_ready "$mode" 30 || return 1; fi
         return 0

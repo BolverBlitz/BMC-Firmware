@@ -30,6 +30,7 @@ export type Status = "connecting" | "online" | "lost" | "offline";
 
 export function NodeConsole({
   node,
+  readOnly,
   visible,
   baud,
   status,
@@ -38,6 +39,7 @@ export function NodeConsole({
   expand,
 }: {
   node: number;
+  readOnly: boolean;
   visible: boolean;
   baud: string;
   status: Status;
@@ -94,13 +96,13 @@ export function NodeConsole({
   }, [big, visible, expand]);
   // Hidden sessions keep reading, but only the selected terminal may write.
   useLayoutEffect(() => {
-    writable.current = visible && connected && input;
+    writable.current = !readOnly && visible && connected && input;
     const term = terminal.current;
     if (!term) return;
     term.options.disableStdin = !writable.current;
     if (!visible) term.blur();
     else if (writable.current) term.focus();
-  }, [visible, connected, input]);
+  }, [readOnly, visible, connected, input]);
   useEffect(() => {
     if (!active || !token || !screen.current) return;
     const term = new Terminal({
@@ -278,11 +280,13 @@ export function NodeConsole({
               </p>
               <p className="leading-5 text-balance">
                 {t(
-                  output === "sent"
-                    ? "hardware.enterSent"
-                    : input
-                      ? "hardware.waitingWrite"
-                      : "hardware.waitingRead"
+                  readOnly
+                    ? "settings.terminalRead"
+                    : output === "sent"
+                      ? "hardware.enterSent"
+                      : input
+                        ? "hardware.waitingWrite"
+                        : "hardware.waitingRead"
                 )}
               </p>
             </div>
@@ -320,32 +324,38 @@ export function NodeConsole({
         )}
       </div>
       <div className="flex flex-wrap items-center gap-2 border-t border-white/10 bg-[#1a2023] p-3 text-xs">
-        <button
-          disabled={!connected}
-          aria-pressed={input}
-          className={cn(
-            "flex items-center gap-2 rounded-md border border-white/20 px-3 py-2 font-semibold disabled:opacity-50",
-            input && "bg-turing-btn text-black"
-          )}
-          onClick={() => lock(!input)}
-        >
-          <Keyboard size={16} />
-          {t(input ? "hardware.lock" : "hardware.input")}
-        </button>
-        {[
-          ["Enter", "\r"],
-          ["Ctrl+C", "\x03"],
-          ["Tab", "\t"],
-        ].map(([key, s]) => (
-          <button
-            key={key}
-            disabled={!connected || !input}
-            className="rounded border border-white/20 px-2 py-2 font-mono hover:bg-white/10 disabled:opacity-40"
-            onClick={() => sendKey(s)}
-          >
-            {key}
-          </button>
-        ))}
+        {readOnly ? (
+          <span>{t("settings.terminalRead")}</span>
+        ) : (
+          <>
+            <button
+              disabled={!connected}
+              aria-pressed={input}
+              className={cn(
+                "flex items-center gap-2 rounded-md border border-white/20 px-3 py-2 font-semibold disabled:opacity-50",
+                input && "bg-turing-btn text-black"
+              )}
+              onClick={() => lock(!input)}
+            >
+              <Keyboard size={16} />
+              {t(input ? "hardware.lock" : "hardware.input")}
+            </button>
+            {[
+              ["Enter", "\r"],
+              ["Ctrl+C", "\x03"],
+              ["Tab", "\t"],
+            ].map(([key, s]) => (
+              <button
+                key={key}
+                disabled={!connected || !input}
+                className="rounded border border-white/20 px-2 py-2 font-mono hover:bg-white/10 disabled:opacity-40"
+                onClick={() => sendKey(s)}
+              >
+                {key}
+              </button>
+            ))}
+          </>
+        )}
         {active && (
           <button
             className="ml-auto flex items-center gap-2 px-2 py-2 hover:text-red-300"

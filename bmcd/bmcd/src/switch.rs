@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Limited, typed interface to the TP2 DSA switch configuration. Only handle the
 //! factory bridge or complete profiles written by this implementation.
+use crate::api::users::{rights, Rights};
 use actix_web::{web, HttpResponse};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -103,6 +104,16 @@ impl Profile {
                 })
         })
     }
+    fn may_change_to(&self, next: &Self, rights: Rights) -> bool {
+        rights.network
+            || (self.enabled == next.enabled
+                && self.bond == next.bond
+                && (0..PORTS.len()).all(|i| {
+                    rights.can_configure(i)
+                        || (self.ports[i] == next.ports[i] && self.speeds[i] == next.speeds[i])
+                }))
+    }
+
     fn split_uplinks(&self) -> bool {
         self.enabled && self.bond.is_none() && self.ports[5].native != 1
     }
@@ -313,7 +324,7 @@ impl Change {
     }
 }
 
-fn start(change: Change) -> io::Result<()> {
+fn start(change: Change, rights: Rights) -> io::Result<()> {
     let _qos_guard = qos::LOCK.lock().map_err(|_| io::Error::other("QoS lock"))?;
     if qos::busy() {
         return Err(io::Error::other("QoS trial active"));
@@ -323,6 +334,9 @@ fn start(change: Change) -> io::Result<()> {
     let result = (|| {
         let current = saved().ok_or_else(|| io::Error::other("unmanaged configuration"))?;
         let (base, next) = change.resolve(&current)?;
+        if !base.may_change_to(&next, rights) {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
         if !editable(&base)
             || (next.bond.is_some() && !bonding_supported())
             || (next.bond == Some(Bond::StaticLag) && !static_lag_supported())
@@ -346,8 +360,16 @@ fn start(change: Change) -> io::Result<()> {
         } else {
             Default::default()
         };
+        // The global post-up hook flushes every VLAN, including GE0/GE1.
+        // A delegated trial and its rollback must only touch changed node ports.
+        let node_vlans = (0..4)
+            .filter(|&i| !rights.network && base.ports[i] != next.ports[i])
+            .map(|i| PORTS[i])
+            .collect::<Vec<_>>()
+            .join(" ");
         let mut child = Command::new("/bin/sh")
             .args(["-c", WORKER])
+            .env("TP2_NODE_VLANS", node_vlans)
             .env("TP2_LINK_WORKER", link_worker)
             .env("TP2_LINKS_ONLY", if links_only { "1" } else { "0" })
             .current_dir(dir)
@@ -373,7 +395,7 @@ async fn inspect() -> HttpResponse {
         .json(status())
 }
 
-struct NetworkWrite;
+struct NetworkWrite(Rights);
 
 impl actix_web::FromRequest for NetworkWrite {
     type Error = actix_web::Error;
@@ -383,12 +405,19 @@ impl actix_web::FromRequest for NetworkWrite {
         request: &actix_web::HttpRequest,
         _: &mut actix_web::dev::Payload,
     ) -> Self::Future {
-        std::future::ready(crate::api::users::require(request, |r| r.network).map(|_| Self))
+        std::future::ready(rights(request).and_then(|r| {
+            if r.network || r.nodes.iter().any(|n| n.network) {
+                Ok(Self(r))
+            } else {
+                Err(actix_web::error::ErrorForbidden("Permission required"))
+            }
+        }))
     }
 }
 
-async fn trial(_: NetworkWrite, body: web::Json<Change>) -> HttpResponse {
-    match start(body.into_inner()) {
+async fn trial(access: NetworkWrite, body: web::Json<Change>) -> HttpResponse {
+    match start(body.into_inner(), access.0) {
+        Err(e) if e.kind() == io::ErrorKind::PermissionDenied => HttpResponse::Forbidden().finish(),
         Ok(()) => HttpResponse::Accepted().json(status()),
         Err(e) if e.kind() == io::ErrorKind::InvalidInput => HttpResponse::BadRequest().finish(),
         Err(_) => HttpResponse::Conflict().finish(),
@@ -401,13 +430,30 @@ struct Decision {
     keep: bool,
 }
 
-async fn decide(_: NetworkWrite, body: web::Json<Decision>) -> HttpResponse {
+async fn decide(access: NetworkWrite, body: web::Json<Decision>) -> HttpResponse {
+    // Prevent start() from reusing the worker directory between the ID check and decision.
+    let Ok(_guard) = qos::LOCK.lock() else {
+        return HttpResponse::ServiceUnavailable().finish();
+    };
     let dir = Path::new(DIR);
     if body.id.len() != 32
         || body.id != read(dir.join("id"))
         || read(dir.join("seconds")).parse::<u32>().unwrap_or(0) < 2
     {
         return HttpResponse::Conflict().finish();
+    }
+    if !access.0.network {
+        let load = |name| {
+            fs::read_to_string(dir.join(name))
+                .ok()
+                .and_then(|s| Profile::parse(&s))
+        };
+        let (Some(old), Some(new)) = (load("old"), load("new")) else {
+            return HttpResponse::Conflict().finish();
+        };
+        if !old.may_change_to(&new, access.0) {
+            return HttpResponse::Forbidden().finish();
+        }
     }
     let action = if body.keep { "keep" } else { "undo" };
     if fs::hard_link(dir.join(action), dir.join("decision")).is_err() {
@@ -465,6 +511,76 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn delegated_network_only_covers_the_selected_node() {
+        let mut rights = Rights::default();
+        rights.nodes[2].network = true;
+        let mut base = Profile::flat();
+        base.enabled = true;
+        for i in 0..6 {
+            let mut next = base.clone();
+            next.ports[i].tags.push(33);
+            assert_eq!(base.may_change_to(&next, rights), i == 2);
+            next = base.clone();
+            next.speeds[i] = Some(100);
+            next.ports[2].native = 10;
+            assert_eq!(base.may_change_to(&next, rights), i == 2);
+        }
+        assert!(!base.may_change_to(&Profile::flat(), rights));
+        let mut next = base.clone();
+        next.bond = Some(Bond::Backup);
+        assert!(!base.may_change_to(&next, rights));
+    }
+
+    #[test]
+    fn scoped_vlan_worker_applies_and_restores_only_selected_ports() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut old = Profile::flat();
+        old.enabled = true;
+        let mut new = old.clone();
+        new.ports[2] = Port {
+            native: 20,
+            tags: vec![30, 40],
+        };
+        fs::write(dir.path().join("old"), old.ini()).unwrap();
+        fs::write(dir.path().join("new"), new.ini()).unwrap();
+        let worker = WORKER.split_once("node_vlans() {").unwrap().1;
+        let function = worker.split_once("run_profile() {").unwrap().0;
+        let script = format!(
+            r#"set -eu
+            bridge() {{
+                if [ "$2" = show ]; then
+                    printf 'port vlan-id\nnode3  1 PVID Egress Untagged\n    99\n'
+                else
+                    echo "$@"
+                fi
+            }}
+            node_vlans() {{{function}
+            node_vlans new
+            node_vlans old"#
+        );
+        let output = Command::new("/bin/sh")
+            .args(["-c", &script])
+            .current_dir(dir.path())
+            .env("TP2_NODE_VLANS", "node3")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(
+            String::from_utf8(output.stdout).unwrap().lines().collect::<Vec<_>>(),
+            [
+                "vlan del dev node3 vid 1",
+                "vlan del dev node3 vid 99",
+                "vlan add dev node3 vid 20 pvid untagged",
+                "vlan add dev node3 vid 30",
+                "vlan add dev node3 vid 40",
+                "vlan del dev node3 vid 1",
+                "vlan del dev node3 vid 99",
+                "vlan add dev node3 vid 1 pvid untagged",
+            ]
+        );
     }
 
     #[test]

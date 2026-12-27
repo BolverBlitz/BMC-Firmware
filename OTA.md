@@ -1,5 +1,14 @@
 # OTA-Firmware bauen
 
+## 2.4.1 per OTA auf 2.4.0 installieren
+
+Das [SD-Installationsimage 2.4.0](releases/2.4.0-linux7.3.11-br2026.11-91f69a72f9/README.md)
+bleibt die Basis für Neuinstallationen. Nach dem NAND-Start mit U-Boot 2026.10
+folgt das [OTA-Update auf 2.4.1](releases/2.4.1-linux7.3.11-br2026.11/README.md).
+Wer bereits dieses NAND-System nutzt, kann direkt das OTA einspielen.
+Die neuen Node-Rechte erst nach **Dauerhaft übernehmen** speichern. Die alte
+Version kann Berechtigungsdateien mit dem neuen Feld `nodes` nicht lesen.
+
 ## Linux 7.3.11 mit Buildroot 2026.11 auf Board 2.5.2
 
 Der SD-Test mit U-Boot 2026.10 und Linux 7.3.11 lief zunächst mit
@@ -18,7 +27,7 @@ von der SD werden nicht automatisch in den NAND übernommen.
 ### Test-OTA nach der NAND-Installation mit U-Boot 2026.10
 
 Für ein Board mit **bereits installiertem U-Boot 2026.10** ist die Datei
-`*Uboot2026.10-<Commit>-TRIAL.tpu` vorgesehen. Sie aktualisiert die
+`TP2-v2.4.1-Linux7.3.11-BR2026.11-Uboot2026.10-TRIAL.tpu` vorgesehen. Sie aktualisiert die
 Systempartition mit Kernel, bmcd und WebUI. SPL und U-Boot bleiben erhalten.
 Der Installer `*INSTALL-ERASE.img` ist für eine vollständige Neuinstallation
 mit Datenverlust vorgesehen.
@@ -33,7 +42,7 @@ mit Datenverlust vorgesehen.
 2. Die zugehörige `.tpu.sha256` mit `sha256sum -c *.tpu.sha256` prüfen.
    Als Administrator die `.tpu` in der WebUI als BMC-Update hochladen.
    Der erste Start soll `ubi.block=0,rootfs_new` und `tp2trial` melden.
-3. Den Kurz-Hash im Footer mit dem Dateinamen vergleichen. Unter **Info**
+3. Die Firmware-Version unter **Einstellungen** mit dem Dateinamen vergleichen. Unter **Info**
    RAM-Belegung und nach rund drei Sekunden die CPU-Auslastung prüfen.
    Unter **Einstellungen** Kernel und U-Boot mit der Konsole abgleichen.
    WebUI, SSH und Netzwerk testen. Erst dann **Dauerhaft übernehmen** wählen.
@@ -43,13 +52,13 @@ mit Datenverlust vorgesehen.
 Für den lokalen Nachbau benötigt das Skript das entpackte, auf dem Board
 geprüfte 2026.11-Installationsimage, das U-Boot-Buildverzeichnis wie unten
 beschrieben und das zum Checkout passende, gestripte ARM-Binary von bmcd.
-Es prüft die Basis per SHA-256 und erzeugt beide Varianten in einem neuen
-Ordner. Nur der Installer ist für die Weitergabe vorgesehen.
+Es prüft die Basis per SHA-256. Für 2.4.1 überspringt `--ota-only` das
+Installationsdateisystem und den SD-Build. Der Zielordner muss neu sein.
 
 ```bash
 (cd bmc-ui && VITE_FIRMWARE_COMMIT="$(git rev-parse HEAD)" npm run build)
-bash scripts/package-nand-update.sh "$OUTPUT" "$INSTALLER" "$BMCD" \
-    bmc-ui/dist "dist/nand-$(git rev-parse --short=10 HEAD)"
+bash scripts/package-nand-update.sh --ota-only "$OUTPUT" "$INSTALLER" "$BMCD" \
+    bmc-ui/dist dist/ota-2.4.1
 ```
 
 ### Vorbereitung für U-Boot 2024.01

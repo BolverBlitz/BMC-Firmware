@@ -64,8 +64,9 @@ fn denied(error: actix_web::Error) -> LegacyResponse {
 
 fn permit_legacy(request: &HttpRequest, ty: &str, is_set: bool) -> LegacyResult<()> {
     match (ty, is_set) {
-        ("uart", _) => users::require(request, |r| r.node_terminal),
-        ("power" | "reset" | "reboot", true) => users::require(request, |r| r.node_power),
+        // Check individual targets in the handlers, after parsing the UART or power mask.
+        ("uart", true) => users::require(request, |r| r.node_terminal),
+        ("reset" | "reboot", true) => users::require(request, |r| r.node_power),
         ("usb" | "usb_node1" | "usb_boot" | "clear_usb_boot" | "node_to_msd" | "flash", true) => {
             users::require(request, |r| r.node_firmware)
         }
@@ -268,14 +269,16 @@ async fn api_entry(
         ("node_info", false) => get_node_aux_info(bmc).await.into(),
         ("node_to_msd", true) => set_node_to_msd(bmc, query).await.into(),
         ("other", false) => get_system_information().await.into(),
-        ("power", true) => set_node_power(bmc, query).await,
+        ("power", true) => set_node_power(&request, bmc, query).await,
         ("power", false) => get_node_power(bmc).await.into(),
         ("reboot", true) => reboot(bmc, query).await.into(),
         ("reload", true) => reload_self().into(),
         ("reset", true) => reset_node(bmc, query).await.into(),
         ("sdcard", true) => format_sdcard().into(),
         ("sdcard", false) => get_sdcard_info(),
-        ("uart", false) => legacy_serial_get_handler(serial, query).await.into(),
+        ("uart", false) => legacy_serial_get_handler(&request, serial, query)
+            .await
+            .into(),
         ("uart", true) => legacy_serial_set_handler(serial, query).await.into(),
         ("usb", true) => set_usb_mode(bmc, query).await.into(),
         ("usb", false) => get_usb_mode(bmc).await.into(),
@@ -558,11 +561,8 @@ async fn get_system_information() -> impl Into<LegacyResponse> {
     json!([info])
 }
 
-async fn set_node_power(bmc: &BmcApplication, query: Query) -> LegacyResponse {
-    let parsed: PowerSetQuery = match parse_query_map(&query) {
-        Ok(q) => q,
-        Err(e) => return e,
-    };
+fn power_change(request: &HttpRequest, query: &Query) -> LegacyResult<(u8, u8)> {
+    let parsed: PowerSetQuery = parse_query_map(query)?;
 
     let nodes = [
         ("node1", parsed.node1),
@@ -580,7 +580,7 @@ async fn set_node_power(bmc: &BmcApplication, query: Query) -> LegacyResponse {
             Some("1") => true,
             Some(x) => {
                 let msg = format!("Invalid value `{}` for parameter `{}`", x, param);
-                return (StatusCode::BAD_REQUEST, msg).into();
+                return Err((StatusCode::BAD_REQUEST, msg).into());
             }
             None => continue,
         };
@@ -593,6 +593,19 @@ async fn set_node_power(bmc: &BmcApplication, query: Query) -> LegacyResponse {
         }
     }
 
+    users::require(request, |r| r.can_power(mask)).map_err(denied)?;
+    Ok((states, mask))
+}
+
+async fn set_node_power(
+    request: &HttpRequest,
+    bmc: &BmcApplication,
+    query: Query,
+) -> LegacyResponse {
+    let (states, mask) = match power_change(request, &query) {
+        Ok(change) => change,
+        Err(e) => return e,
+    };
     bmc.activate_slot(states, mask)
         .await
         .context("set power state")
@@ -1097,9 +1110,14 @@ mod test {
                 node_terminal: bits & 2 != 0,
                 node_firmware: bits & 4 != 0,
                 network: bits & 8 != 0,
+                ..Rights::default()
             };
             update(r);
-            for ty in ["power", "reset", "reboot"] {
+            assert_eq!(
+                power_change(&request, &Query::from_query("node1=1").unwrap()).is_ok(),
+                r.node_power
+            );
+            for ty in ["reset", "reboot"] {
                 assert_eq!(permit_legacy(&request, ty, true).is_ok(), r.node_power);
             }
             for ty in [
@@ -1112,17 +1130,38 @@ mod test {
             ] {
                 assert_eq!(permit_legacy(&request, ty, true).is_ok(), r.node_firmware);
             }
-            for write in [false, true] {
-                assert_eq!(
-                    permit_legacy(&request, "uart", write).is_ok(),
-                    r.node_terminal
-                );
-            }
+            assert_eq!(
+                permit_legacy(&request, "uart", true).is_ok(),
+                r.node_terminal
+            );
             assert!(permit_legacy(&request, "power", false).is_ok());
             assert!(permit_legacy(&request, "network", false).is_ok());
             assert_eq!(permit_legacy(&request, "network", true).is_ok(), r.network);
             assert_eq!(transfer_actor(&request).is_ok(), r.node_firmware);
             assert!(permit_legacy(&request, "firmware", true).is_err());
+        }
+    }
+
+    #[test]
+    fn scoped_power_checks_all_targets_before_applying_any() {
+        let mut rights = users::Rights::default();
+        rights.nodes[1].power = true;
+        rights.nodes[3].power = true;
+        rights.nodes[0].terminal_read = true;
+        let (accounts, _) = users::UserAccounts::for_test("ops", rights);
+        let request = actix_web::test::TestRequest::default()
+            .app_data(accounts)
+            .to_http_request();
+        request
+            .extensions_mut()
+            .insert(ApiPrincipal::User("ops".into()));
+        let change = |query| power_change(&request, &Query::from_query(query).unwrap());
+        assert_eq!(change("node2=1&node4=0").unwrap(), (2, 10));
+        for query in ["node1=1", "node3=0&node2=1", "node2=2", ""] {
+            assert!(change(query).is_err());
+        }
+        for ty in ["uart", "reboot", "reset", "network", "flash"] {
+            assert!(permit_legacy(&request, ty, true).is_err());
         }
     }
 

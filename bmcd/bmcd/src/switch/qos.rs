@@ -2,6 +2,7 @@
 //! Optional RTL8370MB QoS control surface.
 //! The kernel endpoint is deliberately capability-detected. Older images return
 //! `supported: false` and never accept a synthetic configuration.
+use super::Rights;
 use actix_web::{web, HttpResponse};
 use serde::{Deserialize, Serialize};
 use std::{fs, io, path::Path, sync::Mutex};
@@ -135,7 +136,34 @@ fn encode(ports: &[QosPort]) -> String {
         .collect()
 }
 
-pub(super) static LOCK: Mutex<()> = Mutex::new(());
+// The kernel reports only the candidate during a trial. Keep its verified
+// baseline under the same lock as the write. After a daemon restart only a
+// global operator can decide a pending trial, otherwise it expires normally.
+pub(super) struct Trial {
+    id: String,
+    base: Vec<QosPort>,
+    candidate: Vec<QosPort>,
+}
+
+fn allowed(rights: Rights, base: &[QosPort], next: &[QosPort]) -> bool {
+    rights.network
+        || (base != next
+            && base
+                .iter()
+                .zip(next)
+                .enumerate()
+                .all(|(i, (a, b))| a == b || rights.can_configure(i)))
+}
+
+impl Trial {
+    fn permits(&self, rights: Rights, state: &QosState) -> bool {
+        self.id == state.id
+            && self.candidate == state.ports
+            && allowed(rights, &self.base, &state.ports)
+    }
+}
+
+pub(super) static LOCK: Mutex<Option<Trial>> = Mutex::new(None);
 pub(super) fn busy() -> bool {
     Path::new(DEV).exists() && state().is_none_or(|s| s.pending)
 }
@@ -156,8 +184,8 @@ pub(super) async fn get() -> HttpResponse {
         None => HttpResponse::ServiceUnavailable().finish(),
     }
 }
-fn apply(request: QosRequest) -> Result<QosState, u16> {
-    let _guard = LOCK.lock().map_err(|_| 503u16)?;
+fn apply(request: QosRequest, rights: Rights) -> Result<QosState, u16> {
+    let mut trial = LOCK.lock().map_err(|_| 503u16)?;
     if !Path::new(DEV).exists() {
         return Err(501);
     }
@@ -168,9 +196,25 @@ fn apply(request: QosRequest) -> Result<QosState, u16> {
             if current.pending || Path::new(super::DIR).exists() {
                 return Err(409);
             }
+            if !allowed(rights, &current.ports, &ports) {
+                return Err(403);
+            }
+            *trial = None;
             write_device(&encode(&ports)).map_err(|_| 409u16)?;
+            let pending = state().ok_or(503u16)?;
+            if pending.pending && pending.ports == ports {
+                *trial = Some(Trial {
+                    id: pending.id.clone(),
+                    base: current.ports,
+                    candidate: ports,
+                });
+            }
+            return Ok(pending);
         }
         "confirm" | "revert" if current.pending && current.id == request.id => {
+            if !rights.network && !trial.as_ref().is_some_and(|t| t.permits(rights, &current)) {
+                return Err(403);
+            }
             let confirm = request.action == "confirm";
             let tmp = format!("{PERSIST}.new-{}", current.id);
             if confirm {
@@ -183,6 +227,7 @@ fn apply(request: QosRequest) -> Result<QosState, u16> {
                 }
                 return Err(409);
             }
+            *trial = None;
             if confirm && fs::rename(&tmp, PERSIST).is_err() {
                 let _ = fs::remove_file(tmp);
                 return Err(500);
@@ -192,9 +237,9 @@ fn apply(request: QosRequest) -> Result<QosState, u16> {
     }
     state().ok_or(503)
 }
-pub(super) async fn post(_: super::NetworkWrite, body: web::Json<QosRequest>) -> HttpResponse {
+pub(super) async fn post(access: super::NetworkWrite, body: web::Json<QosRequest>) -> HttpResponse {
     let request = body.into_inner();
-    match web::block(move || apply(request)).await {
+    match web::block(move || apply(request, access.0)).await {
         Ok(Ok(s)) => HttpResponse::Ok().json(s),
         Ok(Err(code)) => {
             HttpResponse::build(actix_web::http::StatusCode::from_u16(code).unwrap()).finish()
@@ -206,6 +251,34 @@ pub(super) async fn post(_: super::NetworkWrite, body: web::Json<QosRequest>) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn qos_trials_and_decisions_check_every_port_and_id() {
+        let mut rights = Rights::default();
+        rights.nodes[1].network = true;
+        let mut state = QosState {
+            supported: true,
+            ports: defaults(),
+            pending: true,
+            id: "42".into(),
+            seconds: 100,
+        };
+        state.ports[1].priority = 2;
+        let trial = Trial {
+            base: defaults(),
+            candidate: state.ports.clone(),
+            id: state.id.clone(),
+        };
+        assert!(trial.permits(rights, &state));
+        assert!(!trial.permits(Rights::default(), &state));
+        state.id = "43".into();
+        assert!(!trial.permits(rights, &state));
+        for i in [0, 2, 3, 4, 5] {
+            let mut mixed = state.ports.clone();
+            mixed[i].egress = 80;
+            assert!(!allowed(rights, &trial.base, &mixed));
+        }
+    }
+
     #[test]
     fn parses_exact_pending_header_and_six_ports() {
         let s = "pending 119 42\nnode1 8 16 1\nnode2 0 0 2\nnode3 0 0 3\nnode4 0 0 4\nge0 1000000 8 5\nge1 0 0 7\n";

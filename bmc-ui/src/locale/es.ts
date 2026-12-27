@@ -23,6 +23,13 @@ const translations = {
     addUser: "Añadir usuario",
     usersTitle: "Usuarios (Web y SSH)",
     node_firmware: "Firmware del nodo",
+    globalPermissions: "Permisos globales",
+    nodePermissions: "Permisos por nodo",
+    powerToggle: "Encender y apagar",
+    terminalRead: "Terminal de solo lectura",
+    nodePort: "Puerto de red",
+    nodePermissionsHelp:
+      "Los permisos globales se aplican a todos los nodos. Desmarca el permiso global para elegir nodos individuales. El puerto permite configurar la velocidad, QoS y VLAN si el filtrado está activo. Los enlaces ascendentes y los ajustes globales siguen bloqueados.",
     node_power: "Alimentación del nodo",
     node_terminal: "Terminal del nodo",
     network: "Red",

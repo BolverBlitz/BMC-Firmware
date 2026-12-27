@@ -29,7 +29,7 @@ pub fn get_node_param(
         return Err(LegacyResponse::bad_request("Missing `node` parameter"));
     };
 
-    let Ok(node_num) = i32::from_str(node_str) else {
+    let Ok(node_num) = u8::from_str(node_str) else {
         return Err(LegacyResponse::bad_request(
             "Parameter `node` is not a number",
         ));

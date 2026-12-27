@@ -2,11 +2,33 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { useAxiosWithAuth } from "./_core";
 
+export interface NodePermissions {
+  power: boolean;
+  terminal_read: boolean;
+  network: boolean;
+}
+
+export const nodeIndices = [0, 1, 2, 3] as const;
+
 export interface UserPermissions {
+  /** Optional for existing accounts. Array order is Node 1 through Node 4. */
+  nodes?: NodePermissions[];
   node_firmware: boolean;
   node_power: boolean;
   node_terminal: boolean;
   network: boolean;
+}
+
+export function canConfigurePort(rights: UserPermissions, port: number) {
+  return (
+    rights.network || (port >= 0 && port < 4 && !!rights.nodes?.[port]?.network)
+  );
+}
+
+export function terminalNodes(rights: UserPermissions) {
+  return nodeIndices.filter(
+    (i) => rights.node_terminal || rights.nodes?.[i]?.terminal_read
+  );
 }
 
 export type CurrentPermissions = UserPermissions & { admin: boolean };

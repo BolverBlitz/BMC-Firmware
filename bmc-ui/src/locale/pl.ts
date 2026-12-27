@@ -24,6 +24,13 @@ const translations = {
     addUser: "Dodaj użytkownika",
     usersTitle: "Użytkownicy (WWW i SSH)",
     node_firmware: "Firmware węzła",
+    globalPermissions: "Uprawnienia globalne",
+    nodePermissions: "Uprawnienia dla węzłów",
+    powerToggle: "Włączanie i wyłączanie",
+    terminalRead: "Terminal tylko do odczytu",
+    nodePort: "Port sieciowy",
+    nodePermissionsHelp:
+      "Uprawnienia globalne dotyczą wszystkich węzłów. Odznacz dane uprawnienie globalne, aby wybrać węzły. Dostęp do portu obejmuje prędkość łącza, QoS i sieci VLAN przy aktywnym filtrowaniu. Łącza nadrzędne i ustawienia globalne pozostają zablokowane.",
     node_power: "Zasilanie węzła",
     node_terminal: "Terminal węzła",
     network: "Sieć",

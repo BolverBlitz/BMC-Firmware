@@ -85,6 +85,20 @@ export const resetSpeedsFixture = {
   },
 } satisfies { base: Profile; next: Profile };
 
+export const scopedPermissionsFixture = {
+  admin: false,
+  node_firmware: false,
+  node_power: false,
+  node_terminal: false,
+  network: false,
+  nodes: [
+    { power: true, terminal_read: false, network: false },
+    { power: false, terminal_read: true, network: false },
+    { power: false, terminal_read: false, network: true },
+    { power: false, terminal_read: false, network: false },
+  ],
+} satisfies CurrentPermissions;
+
 const allPermissions = {
   node_firmware: true,
   node_power: true,

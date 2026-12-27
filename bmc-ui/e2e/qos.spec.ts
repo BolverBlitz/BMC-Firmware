@@ -79,6 +79,40 @@ async function setup(page: Page, supported: boolean) {
   );
 }
 
+test("node network grants leave both uplinks and global controls locked", async ({
+  page,
+}) => {
+  await setup(page, true);
+  await page.route("**/api/bmc/permissions", (route) =>
+    route.fulfill({
+      json: {
+        admin: false,
+        network: false,
+        node_power: false,
+        node_firmware: false,
+        node_terminal: false,
+        nodes: [0, 1, 2, 3].map((i) => ({
+          power: false,
+          terminal_read: false,
+          network: i === 2,
+        })),
+      },
+    })
+  );
+  await page.goto("/switch");
+  await page.getByRole("button", { name: "Ports / VLANs" }).click();
+  await expect(page.getByLabel("VLAN-Filterung")).toBeDisabled();
+  await expect(page.getByLabel("Node 3 Link-Speed")).toBeEnabled();
+  for (const name of ["Node 1", "GE0", "GE1"]) {
+    await expect(page.getByLabel(name + " Link-Speed")).toBeDisabled();
+  }
+  await page.getByRole("button", { name: "QoS & Limits" }).click();
+  await expect(page.getByLabel("Node 3 Senden (Mbit/s)")).toBeEnabled();
+  for (const name of ["Node 1", "GE0", "GE1"]) {
+    await expect(page.getByLabel(name + " Senden (Mbit/s)")).toBeDisabled();
+  }
+});
+
 test("shows safe unsupported state", async ({ page }) => {
   await setup(page, false);
   await page.goto("/switch");

@@ -27,11 +27,25 @@ const GRANTS: &str = "/etc/bmcd/user-permissions.json";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
+pub(crate) struct NodeRights {
+    pub power: bool,
+    pub terminal_read: bool,
+    pub network: bool,
+}
+
+fn no_node_grants(nodes: &[NodeRights; 4]) -> bool {
+    *nodes == [NodeRights::default(); 4]
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct Rights {
     pub node_firmware: bool,
     pub node_power: bool,
     pub node_terminal: bool,
     pub network: bool,
+    #[serde(default, skip_serializing_if = "no_node_grants")]
+    pub nodes: [NodeRights; 4],
 }
 
 impl Rights {
@@ -40,13 +54,41 @@ impl Rights {
         node_power: true,
         node_terminal: true,
         network: true,
+        nodes: [NodeRights {
+            power: false,
+            terminal_read: false,
+            network: false,
+        }; 4],
     };
+
+    pub fn can_power(self, mask: u8) -> bool {
+        self.node_power
+            || (mask != 0
+                && self
+                    .nodes
+                    .iter()
+                    .enumerate()
+                    .all(|(i, n)| mask & (1 << i) == 0 || n.power))
+    }
+
+    pub fn can_read(self, node: crate::hal::NodeId) -> bool {
+        self.node_terminal || self.nodes[node as usize].terminal_read
+    }
+
+    pub fn can_configure(self, port: usize) -> bool {
+        self.network || self.nodes.get(port).is_some_and(|n| n.network)
+    }
 
     fn includes(self, other: Self) -> bool {
         (!other.node_firmware || self.node_firmware)
             && (!other.node_power || self.node_power)
             && (!other.node_terminal || self.node_terminal)
             && (!other.network || self.network)
+            && other.nodes.iter().enumerate().all(|(i, n)| {
+                (!n.power || self.node_power || self.nodes[i].power)
+                    && (!n.terminal_read || self.node_terminal || self.nodes[i].terminal_read)
+                    && (!n.network || self.can_configure(i))
+            })
     }
 }
 
@@ -166,7 +208,8 @@ pub(crate) fn require(
 // Subscribe before the first check, so a revocation during the handshake is observed.
 pub(crate) fn terminal_access(
     request: &HttpRequest,
-) -> Result<impl std::future::Future<Output = ()> + 'static, Error> {
+    node: crate::hal::NodeId,
+) -> Result<(bool, impl std::future::Future<Output = ()> + 'static), Error> {
     let watch = if require_admin(request, true).is_ok() {
         None
     } else {
@@ -176,16 +219,23 @@ pub(crate) fn terminal_access(
         };
         Some((grant_updates(request)?.subscribe(), name.clone()))
     };
-    require(request, |r| r.node_terminal)?;
-    Ok(async move {
+    let rights = rights(request)?;
+    if !rights.can_read(node) {
+        return Err(error::ErrorForbidden("Permission required"));
+    }
+    let writable = rights.node_terminal;
+    Ok((writable, async move {
         if let Some((mut updates, name)) = watch {
             let _ = updates
-                .wait_for(|map| !map.get(&name).is_some_and(|r| r.node_terminal))
+                .wait_for(|map| {
+                    !map.get(&name)
+                        .is_some_and(|r| r.can_read(node) && r.node_terminal == writable)
+                })
                 .await;
         } else {
             std::future::pending::<()>().await;
         }
-    })
+    }))
 }
 
 async fn current_permissions(request: HttpRequest) -> Result<HttpResponse, Error> {
@@ -842,18 +892,61 @@ mod tests {
         request
             .extensions_mut()
             .insert(ApiPrincipal::User("ops".into()));
-        let revoked = terminal_access(&request).unwrap();
+        use crate::hal::NodeId;
+        let (writable, revoked) = terminal_access(&request, NodeId::Node2).unwrap();
+        assert!(writable);
+        let mut reader = Rights::default();
+        reader.nodes[1].terminal_read = true;
+        update(reader);
+        tokio::time::timeout(std::time::Duration::from_secs(1), revoked)
+            .await
+            .unwrap();
+        assert!(terminal_access(&request, NodeId::Node1).is_err());
+        let (writable, revoked) = terminal_access(&request, NodeId::Node2).unwrap();
+        assert!(!writable);
         update(Rights::default());
         tokio::time::timeout(std::time::Duration::from_secs(1), revoked)
             .await
             .unwrap();
-        assert!(terminal_access(&request).is_err());
+        assert!(terminal_access(&request, NodeId::Node2).is_err());
         for admin in ["root", BUILTIN_USER] {
             request
                 .extensions_mut()
                 .insert(ApiPrincipal::User(admin.into()));
             assert_eq!(rights(&request).unwrap(), Rights::ALL);
         }
+    }
+
+    #[test]
+    fn scoped_grants_preserve_legacy_json_and_manager_boundaries() {
+        let old =
+            r#"{"node_firmware":false,"node_power":false,"node_terminal":false,"network":false}"#;
+        let mut rights: Rights = serde_json::from_str(old).unwrap();
+        assert_eq!(serde_json::to_string(&rights).unwrap(), old);
+        rights.nodes[2] = NodeRights {
+            power: true,
+            terminal_read: true,
+            network: true,
+        };
+        let encoded = serde_json::to_value(rights).unwrap();
+        assert_eq!(
+            serde_json::from_value::<Rights>(encoded.clone()).unwrap(),
+            rights
+        );
+        let mut invalid = encoded;
+        invalid["nodes"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!({}));
+        assert!(serde_json::from_value::<Rights>(invalid).is_err());
+        assert!(Rights::ALL.includes(rights));
+        assert!(rights.includes(rights));
+        assert!(!rights.includes(Rights::ALL));
+        let mut other = rights;
+        other.nodes.swap(1, 2);
+        assert!(!rights.includes(other));
+        assert!(!rights.can_configure(4));
+        assert!(!rights.can_configure(5));
     }
 
     #[test]

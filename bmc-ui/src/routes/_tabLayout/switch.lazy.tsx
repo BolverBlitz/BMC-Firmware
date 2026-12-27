@@ -23,7 +23,7 @@ import {
   type SwitchStatus,
   useSwitchAPI,
 } from "@/lib/api/hardware";
-import { usePermissions } from "@/lib/api/users";
+import { canConfigurePort, nodeIndices, usePermissions } from "@/lib/api/users";
 import { editRows, flatProfile, readRow, type Row } from "@/lib/switch";
 import { cn } from "@/lib/utils";
 
@@ -54,6 +54,7 @@ const field =
 function SwitchTab() {
   const { t } = useTranslation();
   const permissions = usePermissions();
+  const canEdit = nodeIndices.some((i) => canConfigurePort(permissions, i));
   const client = useQueryClient();
   const views = ["traffic", "errors", "macs", "vlans", "qos"] as const;
   const [selected, select] = useState<(typeof views)[number]>("traffic");
@@ -74,7 +75,7 @@ function SwitchTab() {
     request: () => Promise<unknown>,
     applied: (state: SwitchStatus) => boolean
   ) {
-    if (!permissions.network) return;
+    if (!canEdit) return;
     send(true);
     setError(false);
     try {
@@ -104,14 +105,12 @@ function SwitchTab() {
     );
   const profile = data.candidate ?? data.current ?? flatProfile();
   const form =
-    data.busy || !permissions.network
-      ? draftOf(profile)
-      : (draft ?? draftOf(profile));
+    data.busy || !canEdit ? draftOf(profile) : (draft ?? draftOf(profile));
   const stale =
     !!draft && !!data.current && !sameProfile(data.current, draft.base);
   const reconnecting = status.isFetching && status.failureCount > 0;
   const locked =
-    !permissions.network ||
+    !canEdit ||
     reconnecting ||
     sending ||
     data.busy ||
@@ -159,7 +158,20 @@ function SwitchTab() {
     });
   }
   const pending = data.busy && data.seconds > 1 && !reconnecting;
-  const view = data.busy && permissions.network ? "vlans" : selected;
+  const canDecide =
+    permissions.network ||
+    (!!data.current &&
+      !!data.candidate &&
+      data.current.enabled === data.candidate.enabled &&
+      data.current.bond === data.candidate.bond &&
+      data.current.ports.every(
+        (port, i) =>
+          canConfigurePort(permissions, i) ||
+          (hashKey([port]) === hashKey([data.candidate?.ports[i]]) &&
+            (data.current?.speeds?.[i] ?? null) ===
+              (data.candidate?.speeds?.[i] ?? null))
+      ));
+  const view = data.busy && canDecide ? "vlans" : selected;
   const decision = (keep: boolean) =>
     submit(
       () => decide(data.id, keep),
@@ -208,7 +220,7 @@ function SwitchTab() {
           <button
             type="button"
             key={v}
-            disabled={sending || (data.busy && permissions.network)}
+            disabled={sending || (data.busy && canDecide)}
             aria-pressed={v === view}
             className={cn(
               "flex-1 rounded-md px-2 py-2 font-semibold whitespace-nowrap",
@@ -241,7 +253,7 @@ function SwitchTab() {
         </p>
       )}
       {view === "qos" ? (
-        <SwitchQos canEdit={permissions.network} />
+        <SwitchQos permissions={permissions} />
       ) : view !== "vlans" ? (
         <SwitchMetrics view={view} links={data.links} />
       ) : (
@@ -254,7 +266,7 @@ function SwitchTab() {
                   ? t("hardware.active", { seconds: data.seconds })
                   : t("hardware.busy")}
               </span>
-              {pending && permissions.network && (
+              {pending && canDecide && (
                 <>
                   <Button
                     variant="bwSquare"
@@ -288,7 +300,7 @@ function SwitchTab() {
               <div className="flex items-center gap-3">
                 <Switch
                   id="filter"
-                  disabled={locked}
+                  disabled={locked || !permissions.network}
                   checked={form.enabled}
                   onCheckedChange={(enabled) => setDraft({ ...form, enabled })}
                 />
@@ -308,7 +320,7 @@ function SwitchTab() {
                     className={cn(field, "mt-1")}
                     aria-label={t("hardware.bondMode")}
                     aria-describedby="ge-uplink-warning"
-                    disabled={locked}
+                    disabled={locked || !permissions.network}
                     value={bond}
                     onChange={(e) => {
                       const value = e.target.value as
@@ -379,7 +391,8 @@ function SwitchTab() {
             {data.links.map((port: SwitchStatus["links"][number], i) => {
               const row = form.rows[i];
               const name = i < 4 ? "Node " + (i + 1) : port.name.toUpperCase();
-              const disabled = locked || !form.enabled;
+              const portLocked = locked || !canConfigurePort(permissions, i);
+              const disabled = portLocked || !form.enabled;
               const broken = !validPorts[i] && form.enabled;
               const live = (
                 <span className="flex items-center gap-2 text-sm">
@@ -433,7 +446,7 @@ function SwitchTab() {
                         <select
                           className={field}
                           aria-label={name + " " + t("hardware.linkSpeed")}
-                          disabled={locked}
+                          disabled={portLocked}
                           value={form.speeds[i] ?? "auto"}
                           onChange={(e) => {
                             const speed =

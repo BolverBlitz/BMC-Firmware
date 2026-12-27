@@ -5,7 +5,7 @@ import { useTranslation } from "react-i18next";
 
 import { NodeConsole, type Status } from "@/components/NodeConsole";
 import { useNodesTabData } from "@/lib/api/get";
-import { usePermissions } from "@/lib/api/users";
+import { terminalNodes, usePermissions } from "@/lib/api/users";
 import { cn } from "@/lib/utils";
 
 export const Route = createLazyFileRoute("/_tabLayout/console")({
@@ -15,17 +15,28 @@ export const Route = createLazyFileRoute("/_tabLayout/console")({
 function SerialConsole() {
   const permissions = usePermissions();
   if (permissions.pending) return null;
-  return permissions.node_terminal ? (
-    <SerialConsoleContent />
+  const allowed = terminalNodes(permissions);
+  return allowed.length ? (
+    <SerialConsoleContent
+      key={allowed.join() + permissions.node_terminal}
+      allowed={allowed}
+      writable={permissions.node_terminal}
+    />
   ) : (
     <Navigate to="/info" replace />
   );
 }
 
-function SerialConsoleContent() {
+function SerialConsoleContent({
+  allowed,
+  writable,
+}: {
+  allowed: number[];
+  writable: boolean;
+}) {
   const { t } = useTranslation();
   const { data: nodes } = useNodesTabData();
-  const [node, select] = useState(0);
+  const [node, select] = useState(allowed[0]);
   const [big, expand] = useState(false);
   const [statuses, setStatuses] = useState<Status[]>([
     "offline",
@@ -52,7 +63,7 @@ function SerialConsoleContent() {
           {t("hardware.serial")}
         </h2>
         <div className="flex flex-wrap gap-1 rounded-lg bg-neutral-100 p-1 dark:bg-neutral-800">
-          {[0, 1, 2, 3].map((i) => (
+          {allowed.map((i) => (
             <button
               type="button"
               key={i}
@@ -84,13 +95,14 @@ function SerialConsoleContent() {
           ))}
         </div>
       </div>
-      {statuses.map((status, i) => (
+      {allowed.map((i) => (
         <NodeConsole
           key={i}
           node={i}
           visible={node === i}
           baud={nodes[i]?.uart_baud ?? "115200"}
-          status={status}
+          status={statuses[i]}
+          readOnly={!writable}
           changeStatus={changeStatus}
           big={big}
           expand={expand}

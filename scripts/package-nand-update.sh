@@ -5,8 +5,13 @@ set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
 board="$repo/tp2bmc/board/tp2bmc"
 if [[ ${1:-} != --inside ]]; then
+    mode=both
+    if [[ ${1:-} == --ota-only ]]; then
+        mode=ota
+        shift
+    fi
     if [[ $# != 5 || -e $5 || -L $5 ]]; then
-        echo "Usage: $0 uboot-output previous-INSTALL-ERASE.img stripped-arm-bmcd ui-dist new-directory" >&2
+        echo "Usage: $0 [--ota-only] uboot-output previous-INSTALL-ERASE.img stripped-arm-bmcd ui-dist new-directory" >&2
         exit 2
     fi
     output=$(realpath "$1")
@@ -28,13 +33,19 @@ if [[ ${1:-} != --inside ]]; then
     # The pinned GPT image has p2 at 17 MiB with zero padding after EROFS.
     dd if="$base" of="$work/base.erofs" bs=4096 skip=4352 count=11435 status=none
     echo "33aa3f07842116de3af38123b112cc9429a69448533ec8e92ce90c6c05067633  $work/base.erofs" | sha256sum -c -
-    fakeroot bash "$0" --inside "$work" "$daemon" "$ui" "$output"
+    fakeroot bash "$0" --inside "$work" "$daemon" "$ui" "$output" "$mode"
+    version=$(<"$repo/tp2bmc/VERSION")
     name="TP2-Linux7.3.11-BR2026.11-Uboot2026.10-${commit:0:10}"
+    if [[ $mode == ota ]]; then
+        name="TP2-v$version-Linux7.3.11-BR2026.11-Uboot2026.10"
+    fi
     ota="$work/out/$name-TRIAL.tpu"
     cp "$work/trial.erofs" "$ota"
     fakeroot bash "$repo/scripts/check-nand-trial.sh" "$ota" 2026.10
-    bash "$repo/scripts/build-uboot-sd.sh" --installer "$output" "$work/install.erofs" \
-        "$work/out/$name-INSTALL-ERASE.img"
+    if [[ $mode == both ]]; then
+        bash "$repo/scripts/build-uboot-sd.sh" --installer "$output" "$work/install.erofs" \
+            "$work/out/$name-INSTALL-ERASE.img"
+    fi
     (cd "$work/out" && sha256sum *.tpu > "$(basename "$ota").sha256")
     mkdir -p "$(dirname "$dest")"
     mkdir "$dest"
@@ -46,6 +57,8 @@ fi
 cd "$2"
 fsck.erofs --preserve --extract=tree base.erofs
 grep -qx 'VERSION_ID=2026.11' tree/usr/lib/os-release
+bash "$repo/tp2bmc/scripts/stamp-firmware-version.sh" tree
+grep -Fxq "VERSION=v$(<"$repo/tp2bmc/VERSION")" tree/usr/lib/os-release
 test -u tree/usr/bin/sudo
 test -u tree/bin/busybox
 test -x tree/usr/sbin/ubirename
@@ -59,6 +72,9 @@ cp -R "$4/." tree/srv/bmcd/www/
 find tree/srv/bmcd/www -type d -exec chmod 755 {} +
 find tree/srv/bmcd/www -type f -exec chmod 644 {} +
 for mode in install trial; do
+    if [[ $mode == install && $6 == ota ]]; then
+        continue
+    fi
     if [[ $mode == trial ]]; then
         "$5/build/uboot-2026.10/tools/mkimage" -A arm -T script \
             -d "$board/nand-trial.scr" tree/boot/boot.scr.uimg

@@ -20,6 +20,13 @@ const translations = {
     addUser: "Add user",
     usersTitle: "Users (Web & SSH)",
     node_firmware: "Node Firmware",
+    globalPermissions: "Global permissions",
+    nodePermissions: "Per-node permissions",
+    powerToggle: "Power on/off",
+    terminalRead: "Read-only terminal",
+    nodePort: "Network port",
+    nodePermissionsHelp:
+      "Global permissions apply to every node. Clear the corresponding global permission to select individual nodes. Port access covers link speed, QoS and VLANs when filtering is enabled. Uplinks and global settings stay locked.",
     node_power: "Node Power",
     node_terminal: "Node Terminal",
     network: "Network",

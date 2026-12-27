@@ -22,6 +22,13 @@ const translations = {
     addUser: "添加用户",
     usersTitle: "用户（网页和 SSH）",
     node_firmware: "节点固件",
+    globalPermissions: "全局权限",
+    nodePermissions: "各节点权限",
+    powerToggle: "开机和关机",
+    terminalRead: "只读终端",
+    nodePort: "网络端口",
+    nodePermissionsHelp:
+      "全局权限适用于所有节点。取消对应的全局权限后，可单独选择节点。端口权限包括链路速率、QoS，以及启用过滤后的 VLAN 设置。上行链路和全局设置仍处于锁定状态。",
     node_power: "节点电源",
     node_terminal: "节点终端",
     network: "网络",

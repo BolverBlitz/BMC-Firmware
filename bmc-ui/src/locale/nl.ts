@@ -24,6 +24,13 @@ const translations = {
     addUser: "Gebruiker toevoegen",
     usersTitle: "Gebruikers (Web & SSH)",
     node_firmware: "Nodefirmware",
+    globalPermissions: "Algemene rechten",
+    nodePermissions: "Rechten per node",
+    powerToggle: "Aan- en uitzetten",
+    terminalRead: "Terminal alleen lezen",
+    nodePort: "Netwerkpoort",
+    nodePermissionsHelp:
+      "Algemene rechten gelden voor alle nodes. Schakel het betreffende recht uit om afzonderlijke nodes te kiezen. Poortrechten omvatten linksnelheid, QoS en VLAN’s als filtering actief is. Uplinks en algemene instellingen blijven vergrendeld.",
     node_power: "Nodevoeding",
     node_terminal: "Nodeterminal",
     network: "Netwerk",

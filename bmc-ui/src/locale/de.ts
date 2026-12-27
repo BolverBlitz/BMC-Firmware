@@ -24,6 +24,13 @@ const translations = {
     addUser: "Nutzer hinzufügen",
     usersTitle: "Nutzer (Web & SSH)",
     node_firmware: "Node Firmware",
+    globalPermissions: "Globale Rechte",
+    nodePermissions: "Rechte pro Node",
+    powerToggle: "Ein-/Ausschalten",
+    terminalRead: "Terminal nur lesen",
+    nodePort: "Netzwerkport",
+    nodePermissionsHelp:
+      "Globale Rechte gelten für alle Nodes. Für einzelne Nodes das jeweilige globale Recht abwählen. Der Netzwerkport umfasst Link-Geschwindigkeit, QoS und VLANs bei aktiver Filterung. Uplinks und globale Einstellungen bleiben gesperrt.",
     node_power: "Node Power",
     node_terminal: "Node Terminal",
     network: "Netzwerk",
