@@ -3,6 +3,7 @@
 [OTA-Firmware bauen – Kurzanleitung auf Deutsch](OTA.md)
 
 > [!CAUTION]
+> This is only validated to work on the Hardware Rev 2.5.2!
 > For a fresh installation use the [2.4.0 SD installer](releases/2.4.0-linux7.3.11-br2026.11-91f69a72f9/README.md)
 > first, then update from the running NAND system.
 
