@@ -70,6 +70,7 @@ else
     linux="$work/linux-6.18.50"
     bash webui/kernel/build-linux.sh "$linux" "$root" "$qos/running.config" "${mode[@]}"
     if [[ ${1:-} != --thermal ]]; then
+        bash webui/tests/uart.sh "$linux/drivers/tty/serial/8250/8250_dw.c"
         bash webui/tests/active-backup.sh "$linux/drivers/net/dsa/realtek/rtl8365mb_main.c"
     fi
 fi

@@ -1,0 +1,28 @@
+Subject: [PATCH] net: dsa: rtl8365mb: report STP register errors before applying TP2 failover support
+
+--- a/drivers/net/dsa/realtek/rtl8365mb_main.c
++++ b/drivers/net/dsa/realtek/rtl8365mb_main.c
+@@ -1849,6 +1849,7 @@
+ 	struct realtek_priv *priv = ds->priv;
+ 	enum rtl8365mb_stp_state val;
+ 	int msti = 0;
++	int ret;
+ 
+ 	switch (state) {
+ 	case BR_STATE_DISABLED:
+@@ -1869,9 +1870,12 @@
+ 		return;
+ 	}
+ 
+-	regmap_update_bits(priv->map, RTL8365MB_MSTI_CTRL_REG(msti, port),
+-			   RTL8365MB_MSTI_CTRL_PORT_STATE_MASK(port),
+-			   val << RTL8365MB_MSTI_CTRL_PORT_STATE_OFFSET(port));
++	ret = regmap_update_bits(priv->map, RTL8365MB_MSTI_CTRL_REG(msti, port),
++				RTL8365MB_MSTI_CTRL_PORT_STATE_MASK(port),
++				val << RTL8365MB_MSTI_CTRL_PORT_STATE_OFFSET(port));
++	if (ret)
++		dev_err(priv->dev, "port %d STP state update failed: %pe\n",
++			port, ERR_PTR(ret));
+ }
+ 
+ static int rtl8365mb_port_set_transparent(struct realtek_priv *priv,

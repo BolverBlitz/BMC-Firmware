@@ -9,6 +9,9 @@ Release the RTL8370MB from reset; Linux DSA owns isolation over GPIO SMI.
 On v2.5+ only, expand the OF_EMBED ubi partition to 255 MiB before UBI env
 attach. v2.3/v2.4 and missing EEPROM keep the 127 MiB map (128 MiB NAND).
 
+Since v2026.10 bloblist_init() preserves an initialized or imported
+bloblist via GD_FLG_BLOBLIST_HANDOFF, including on the second SPL call.
+
 Signed-off-by: danste22 <daniel@steinhauf.eu>
 Co-authored-by: Cursor <cursoragent@cursor.com>
 ---
@@ -260,7 +263,7 @@ index 00000000000..9814f25b17f
 +	if (cached_info_ready)
 +		return &cached_info;
 +
-+	ret = bloblist_maybe_init();
++	ret = bloblist_init();
 +	if (!ret) {
 +		info = bloblist_find(BLOBLISTT_U_BOOT_SPL_HANDOFF, 0);
 +		if (turingpi2_board_info_valid(info, info ? 0 : -ENOENT)) {
@@ -814,7 +817,7 @@ index 00000000000..8270ed86ce0
 +
 +	memcpy(map_sysmem(TPI2_SPL_FDT_ADDR, size), blob, size);
 +
-+	ret = bloblist_maybe_init();
++	ret = bloblist_init();
 +	if (ret)
 +		return ret;
 +
@@ -887,7 +890,7 @@ index 00000000000..8270ed86ce0
 +{
 +#if CONFIG_IS_ENABLED(BLOBLIST)
 +	tpi_board_info *info;
-+	int init_res = bloblist_maybe_init();
++	int init_res = bloblist_init();
 +
 +	if (init_res)
 +		return -ENODATA;
@@ -1087,7 +1090,7 @@ index 00000000000..8f19cc12370
 +    }
 +  }
 +
-+  int init_res = bloblist_maybe_init();
++  int init_res = bloblist_init();
 +  if (init_res != 0) {
 +    printf("Error initializing bloblist: %d\n", init_res);
 +    return CMD_RET_FAILURE;

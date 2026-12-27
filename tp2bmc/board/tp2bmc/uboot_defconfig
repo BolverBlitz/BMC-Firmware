@@ -1,4 +1,4 @@
-# Boot layout: U-Boot 2026.07 + tp2bmc/patches/uboot. Validate: tp2bmc/scripts/validate_spi_boot_stack.sh
+# Boot layout: U-Boot 2026.10 + tp2bmc/patches/uboot. Validate: tp2bmc/scripts/validate_spi_boot_stack.sh
 # OF_EMBED, no OF_BOARD/OF_SEPARATE/SPL_LOAD_FIT; u-boot-img @ 0x8000; spl_spi NAND retries.
 
 CONFIG_ARM=y
@@ -35,6 +35,9 @@ CONFIG_CMD_MTD=y
 CONFIG_CMD_USB_MASS_STORAGE=y
 CONFIG_CMD_LINK_LOCAL=y
 CONFIG_CMD_UBI=y
+# Keep SPL + U-Boot within the installer's six 128 KiB erase blocks.
+# Boot reads EROFS from static UBI volumes. Linux mounts the UBIFS overlay.
+# CONFIG_CMD_UBIFS is not set
 # CONFIG_OF_UPSTREAM is not set
 # Embedded DTB: OF_SEPARATE at _end can be past SPL-loaded bytes → fdtdec_setup/initr_dm fail on cold SPI.
 CONFIG_OF_EMBED=y

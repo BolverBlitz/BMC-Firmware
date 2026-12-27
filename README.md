@@ -122,7 +122,7 @@ Userland is linked with **full RELRO**. **`bmcd` still runs as root** (no AppArm
 If you want to build the BMC firmware yourself, there is some preparation
 needed, which depends on your working environment.
 
-The build process uses [Buildroot](https://buildroot.org/) **2026.08** (see
+The build process uses [Buildroot](https://buildroot.org/) **2026.11** (see
 [`scripts/configure.sh`](scripts/configure.sh)); further documentation can be found
 [here](https://buildroot.org/downloads/manual/manual.html). Buildroot is not
 included in this repository and needs to be downloaded once before building.
@@ -991,15 +991,15 @@ The BMC image is a **Buildroot** rootfs plus this repo’s **`BR2_EXTERNAL`** (`
 #### Versions defined in this repository
 
 **Platform baseline:** production images before the **2026.02** upgrade used **Buildroot
-2024.05.1** and **Linux 6.8.12**. The current branch targets **Buildroot 2026.08** and
-**Linux 6.18.50** ([#235](https://github.com/turing-machines/BMC-Firmware/issues/235)
-firmware-complete on this line).
+2024.05.1** and **Linux 6.8.12**. The current branch targets **Buildroot 2026.11** and
+**Linux 7.3.11**. See [the upgrade instructions](OTA.md) for the separate
+trial OTA for boards still running U-Boot 2024.01.
 
 | Component                              | Where the version is pinned                                                                                                                                            |
 | -------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Buildroot**                          | **`2026.08`** in [`scripts/configure.sh`](scripts/configure.sh) (`BUILDROOT_VER`)                                                                                       |
-| **Linux kernel**                       | **`6.18.50`** in [`tp2bmc/configs/tp2bmc_defconfig`](tp2bmc/configs/tp2bmc_defconfig) (`BR2_LINUX_KERNEL_CUSTOM_VERSION_VALUE`)                                        |
-| **U-Boot**                             | **2026.07** in [`tp2bmc/configs/tp2bmc_defconfig`](tp2bmc/configs/tp2bmc_defconfig) (`BR2_TARGET_UBOOT_CUSTOM_VERSION_VALUE`) plus in-tree patches under [`tp2bmc/patches/uboot/`](tp2bmc/patches/uboot/). On **v2.5+** boards with a valid EEPROM, U-Boot expands the `ubi` window to **255 MiB** so the installer layout attaches; v2.3/v2.4 keep **127 MiB**. |
+| **Buildroot**                          | **`2026.11`** in [`scripts/configure.sh`](scripts/configure.sh) (`BUILDROOT_VER`)                                                                                       |
+| **Linux kernel**                       | **`7.3.11`** in [`tp2bmc/configs/tp2bmc_defconfig`](tp2bmc/configs/tp2bmc_defconfig) (`BR2_LINUX_KERNEL_CUSTOM_VERSION_VALUE`)                                        |
+| **U-Boot**                             | **2026.10** in [`tp2bmc/configs/tp2bmc_defconfig`](tp2bmc/configs/tp2bmc_defconfig) (`BR2_TARGET_UBOOT_CUSTOM_VERSION_VALUE`) plus in-tree patches under [`tp2bmc/patches/uboot/`](tp2bmc/patches/uboot/). On **v2.5+** boards with a valid EEPROM, U-Boot expands the `ubi` window to **255 MiB** so the installer layout attaches; v2.3/v2.4 keep **127 MiB**. |
 | **bmcd**                               | [Daemon package manifest](bmcd/bmcd/Cargo.toml) in this checkout |
 | **BMC-UI** (static Web UI)             | [UI package manifest](bmc-ui/package.json) in this checkout |
 | **BMC-Installer** (recovery / SD init) | Git `eef33d0f72728831650ab4d04b5225993f002b31` in [`tp2bmc/package/bmc_installer/bmc_installer.mk`](tp2bmc/package/bmc_installer/bmc_installer.mk)                     |

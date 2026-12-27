@@ -22,6 +22,8 @@ use std::{str::FromStr, time::Duration};
 use tokio::time::sleep;
 use tracing::{debug, trace};
 
+mod latch;
+
 const SYS_LED: &str = "/sys/class/leds/fp::power/brightness";
 const SYS_LED_2_0_5: &str = "/sys/class/leds/fp:sys/brightness";
 const STATUS_LED: &str = "/sys/class/leds/fp::status/brightness";
@@ -35,13 +37,15 @@ const PORT4_EN: &str = "node4-en";
 // with Linux's power subsystem.
 pub struct PowerController {
     enable: [Lines<Output>; 4],
+    latching: bool,
+    startup_mask: Option<u8>,
     sysfs_power: PathBuf,
     sysfs_reset: PathBuf,
 }
 
 impl PowerController {
-    pub fn new(is_latching_system: bool) -> anyhow::Result<Self> {
-        let chip1 = if is_latching_system {
+    pub fn new(is_legacy_dts: bool) -> anyhow::Result<Self> {
+        let chip1 = if is_legacy_dts {
             "/dev/gpiochip1"
         } else {
             "/dev/gpiochip2"
@@ -62,17 +66,23 @@ impl PowerController {
             .get(PORT4_EN)
             .ok_or(anyhow::anyhow!("cannot find PORT4_EN"))?;
 
-        // Requesting GPIOD outputs without OUTPUT_VALUES drives each line low.
-        // On an RK1 that is a shutdown request even while the slot supply stays
-        // enabled. Snapshot all four supplies *before* touching any enable line.
-        let initial = initial_levels(|id| {
-            std::fs::read_to_string(format!("/sys/bus/platform/devices/node{id}-power/state"))
-        })?;
+        // Requesting an output immediately drives it. On Linux 6.18 the
+        // regulator state can say "disabled" for a retained, running slot.
+        // Take one snapshot before the first request can change the latch.
+        let startup_mask = if is_legacy_dts {
+            let mask = legacy_mask(|id| {
+                std::fs::read_to_string(format!("/sys/bus/platform/devices/node{id}-power/state"))
+            })?;
+            (mask != 0).then_some(mask)
+        } else {
+            latch::read()?
+        };
+        let initial = startup_mask.unwrap_or(0);
         let request = |pin, index: usize| {
             chip1
                 .request_lines(
                     Options::output([pin])
-                        .values([initial[index]])
+                        .values([initial & (1 << index) != 0])
                         .consumer("bmcd-enable"),
                 )
                 .with_context(|| format!("requesting node{}-en", index + 1))
@@ -89,6 +99,8 @@ impl PowerController {
 
         Ok(PowerController {
             enable,
+            latching: !is_legacy_dts,
+            startup_mask,
             sysfs_power,
             sysfs_reset,
         })
@@ -144,47 +156,42 @@ impl PowerController {
             .context(STATUS_LED)
     }
 
-    /// Only the supply state may determine whether cold-boot restore is needed.
-    pub async fn read_supply_mask(&self) -> anyhow::Result<u8> {
-        read_sysfs_power_mask().await
+    /// None means restore from persistence. A warm all-off mask is authoritative.
+    pub fn startup_mask(&self) -> Option<u8> {
+        self.startup_mask
     }
 
     /// Read the slot independently so a missing signal only affects that node.
     pub async fn read_node_power(&self, node: NodeId) -> anyhow::Result<bool> {
+        if self.latching {
+            return Ok(latch::read()?.unwrap_or(0) & node.to_bitfield() != 0);
+        }
         let index = node as usize;
         let supply = read_supply(index + 1).await?;
         Ok(supply && self.enable[index].get_values(0u8)? & 1 != 0)
     }
 }
 
-fn initial_levels(
-    mut read: impl FnMut(usize) -> std::io::Result<String>,
-) -> anyhow::Result<[bool; 4]> {
-    let mut levels = [false; 4];
-    for (i, level) in levels.iter_mut().enumerate() {
-        let id = i + 1;
+fn legacy_mask(mut read: impl FnMut(usize) -> std::io::Result<String>) -> anyhow::Result<u8> {
+    let mut mask = 0;
+    for id in 1..=4 {
         let state = read(id).with_context(|| format!("cannot read supply for node {id}"))?;
-        *level = parse_node_power_state(&state)
-            .with_context(|| format!("unknown supply state for node {id}"))?;
+        if parse_node_power_state(&state)
+            .with_context(|| format!("unknown supply state for node {id}"))?
+        {
+            mask |= 1 << (id - 1);
+        }
     }
-    Ok(levels)
+    Ok(mask)
 }
 
 async fn read_supply(node_id: usize) -> anyhow::Result<bool> {
     let path = format!("/sys/bus/platform/devices/node{node_id}-power/state");
-    let value = tokio::fs::read_to_string(&path).await.with_context(|| path)?;
+    let value = tokio::fs::read_to_string(&path)
+        .await
+        .with_context(|| path)?;
     parse_node_power_state(&value)
         .with_context(|| format!("unknown supply state for node {node_id}"))
-}
-
-pub async fn read_sysfs_power_mask() -> anyhow::Result<u8> {
-    let mut mask = 0u8;
-    for node_id in 1..=4 {
-        if read_supply(node_id).await? {
-            mask |= 1 << (node_id - 1);
-        }
-    }
-    Ok(mask)
 }
 
 async fn set_mode(node_id: usize, node_state: u8) -> std::io::Result<()> {
@@ -213,7 +220,7 @@ mod tests {
     #[test]
     fn preserve_each_slot_at_gpio_request_time() {
         for mask in 0u8..16 {
-            let levels = initial_levels(|id| {
+            let levels = legacy_mask(|id| {
                 Ok(if mask & (1 << (id - 1)) != 0 {
                     "enabled\n"
                 } else {
@@ -222,14 +229,12 @@ mod tests {
                 .into())
             })
             .unwrap();
-            for (i, value) in levels.into_iter().enumerate() {
-                assert_eq!(value, (mask & (1 << i)) != 0);
-            }
+            assert_eq!(levels, mask);
         }
     }
     #[test]
     fn unknown_or_missing_slot_must_not_default_low() {
-        assert!(initial_levels(|_| Ok("unknown".into())).is_err());
-        assert!(initial_levels(|_| Err(std::io::ErrorKind::NotFound.into())).is_err());
+        assert!(legacy_mask(|_| Ok("unknown".into())).is_err());
+        assert!(legacy_mask(|_| Err(std::io::ErrorKind::NotFound.into())).is_err());
     }
 }

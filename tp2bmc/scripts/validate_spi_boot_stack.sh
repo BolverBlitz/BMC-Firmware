@@ -57,7 +57,7 @@ else
 fi
 patch_count=$(find "$PATCH_DIR" -name '*.patch' 2>/dev/null | wc -l | tr -d ' ')
 if [[ "${patch_count}" -eq 0 ]]; then
-	bad "no U-Boot patches under ${PATCH_DIR}/ — expected sunxi/usb/ubi/i2c/spl/board series"
+	bad "no U-Boot patches under ${PATCH_DIR}/ — expected sunxi/usb/ubi/i2c/board/tools series"
 else
 	ok "${patch_count} U-Boot patch(es) in ${PATCH_DIR}/"
 fi
@@ -199,10 +199,21 @@ echo "=== 5) Built image (layout vs reference) ==="
 img="${1:-${BINARIES_DIR:-${ROOT}/output/images}/u-boot-sunxi-with-spl.bin}"
 if [[ -f "$img" ]]; then
 	bash "$CHECK_IMG" "$img" || fail=1
-	if strings "$img" 2>/dev/null | grep -q 'U-Boot SPL 2026.01'; then
-		warn 'image is reference-era 2026.01 — product pin may be 2026.04'
+	if [[ $pin =~ ^[0-9]{4}\.[0-9]{2}(\.[0-9]+)?$ ]]; then
+		# Incremental builds can leave an older binary beside the new tree.
+		python3 - "$img" "$pin" <<'PY' || fail=1
+from pathlib import Path
+import sys
+
+data = Path(sys.argv[1]).read_bytes()
+version = sys.argv[2].encode()
+if b"U-Boot SPL " + version + b" " not in data[:0x8000]:
+    sys.exit(f"FAIL: SPL does not match U-Boot {sys.argv[2]}")
+if not data[0x8020:0x8040].startswith(b"U-Boot " + version + b" "):
+    sys.exit(f"FAIL: legacy image does not match U-Boot {sys.argv[2]}")
+print(f"OK: SPL and U-Boot match {sys.argv[2]}")
+PY
 	fi
-	ok 'SPI image layout checked (mkimage @ 0x8000)'
 else
 	bad "missing ${img}"
 fi

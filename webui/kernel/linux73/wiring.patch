@@ -1,0 +1,35 @@
+--- a/drivers/net/dsa/realtek/rtl8365mb_main.c
++++ b/drivers/net/dsa/realtek/rtl8365mb_main.c
+@@ -749,6 +749,7 @@
+  * Private data for this driver.
+  */
+ struct rtl8365mb {
++	struct tp2_state *tp2;
+ 	struct realtek_priv *priv;
+ 	int irq;
+ 	const struct rtl8365mb_chip_info *chip_info;
+@@ -2096,6 +2097,8 @@
+ 	spin_unlock(&p->stats_lock);
+ }
+ 
++#include "rtl8370mb_tp2.h"
++
+ static int rtl8365mb_stats_setup(struct realtek_priv *priv)
+ {
+ 	struct rtl8365mb *mb = priv->chip_data;
+@@ -3420,6 +3423,7 @@
+ 		goto out_teardown_irq;
+ 	}
+ 
++	tp2_setup(priv);
+ 	return 0;
+ 
+ out_teardown_irq:
+@@ -3435,6 +3439,7 @@
+ {
+ 	struct realtek_priv *priv = ds->priv;
+ 
++	tp2_teardown(priv);
+ 	rtl8365mb_stats_teardown(priv);
+ 	rtl8365mb_irq_teardown(priv);
+ }

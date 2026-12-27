@@ -1,11 +1,11 @@
-U-Boot is built from upstream **v2026.07** plus patches under this tree.
+U-Boot is built from upstream **v2026.10** plus patches under this tree.
 
-  BR2_TARGET_UBOOT_CUSTOM_VERSION_VALUE="2026.07"
-  BR2_TARGET_UBOOT_PATCH = sunxi usb ubi i2c spl board tools
+  BR2_TARGET_UBOOT_CUSTOM_VERSION_VALUE="2026.10"
+  BR2_TARGET_UBOOT_PATCH = sunxi usb ubi i2c board tools
 
-Do not pin danste22/Turing-pi-u-boot from Buildroot. The fork at
-`../turing-bmc-bootloader` (branch `tp2-v2026.07`) is the working copy used
-to export these patches with `git format-patch`.
+The original series was exported from `tp2-v2026.07` in
+`../turing-bmc-bootloader`. Buildroot uses the upstream release with the
+patches here and does not require that working copy.
 
 | Directory | Role |
 |-----------|------|
@@ -13,6 +13,5 @@ to export these patches with `git format-patch`.
 | usb | musb UDC/DM gadget |
 | ubi | DM UBI + `ubi 0:volname` |
 | i2c | mvtwsi early EEPROM read + i2c2 pinmux |
-| spl | bloblist handoff |
-| board | EEPROM MAC (read-only), v2.5+ UBI 255 MiB, switch reset-release only |
+| board | SPL bloblist handoff, EEPROM MAC (read-only), v2.5+ UBI 255 MiB, switch reset-release only |
 | tools | skip mkeficapsule unless host GnuTLS has p11-kit |

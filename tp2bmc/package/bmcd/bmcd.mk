@@ -12,7 +12,7 @@ BMCD_LICENSE = Apache-2.0
 BMCD_LICENSE_FILES = LICENSE
 BMCD_DEPENDENCIES += libopenssl
 BMCD_CARGO_ENV := PKG_CONFIG_ALLOW_CROSS=1
-BMCD_CARGO_ENV += CC_armv7_unknown_linux_gnueabi="arm-linux-gcc"
+BMCD_CARGO_ENV += CC_armv7_unknown_linux_gnueabi="$(TARGET_CC)"
 
 # Workspace root is a virtual manifest; install the bmcd package, not `.`.
 define BMCD_INSTALL_TARGET_CMDS

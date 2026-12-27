@@ -14,7 +14,8 @@
 set -eo pipefail
 
 # Buildroot Version
-BUILDROOT_VER="2026.08"
+BUILDROOT_VER="2026.11"
+BUILDROOT_SHA256="8e8004747786d7462516c84b710aec7190a0ca2a91d41253cb13413b4a08aaef"
 
 # Save current directory
 CWD=$(pwd)
@@ -67,6 +68,7 @@ printf '  Target Directory:  %s\n' "$buildroot_target"
 
 pushd "$download_dir"
     wget "$buildroot_url"
+    echo "$BUILDROOT_SHA256  $buildroot" | sha256sum -c -
     tar -xvf "$buildroot"
 popd
 

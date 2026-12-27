@@ -16,9 +16,7 @@ if test "${bootmode}" != "safemode"; then
 		tpi_info hw_version tpi_hw_version
 
 		# Load kernel FIT and installer initramfs from the FAT boot partition
-		if load ${devtype} ${devnum}:${distro_bootpart} ${loadaddr} /boot/turing-pi2.itb \
-			&& load ${devtype} ${devnum}:${distro_bootpart} ${ramdisk_addr_r} /boot/install.img
-		then
+		if load ${devtype} ${devnum}:${distro_bootpart} ${loadaddr} /boot/turing-pi2.itb && load ${devtype} ${devnum}:${distro_bootpart} ${ramdisk_addr_r} /boot/install.img; then
 			env set bootargs loglevel=4
 			echo Installer FIT ${tpi_fit_config} (EEPROM ${tpi_hw_version})
 			bootm ${loadaddr}#${tpi_fit_config} ${ramdisk_addr_r}

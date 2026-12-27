@@ -10,8 +10,8 @@
     #address-cells = <1>;
 
     images {
-        kernel6_18 {
-            description = "turingpi 6.18.50";
+        kernel7_3 {
+            description = "turingpi 7.3.11";
             data = /incbin/("./zImage");
             type = "kernel";
             arch = "arm";
@@ -20,7 +20,7 @@
             load = <0x41000000>;
             entry = <0x41000000>;
             hash-1 {
-                algo = "sha1";
+                algo = "sha256";
             };
         };
 
@@ -32,7 +32,7 @@
             compression = "none";
             load = <0x41800000>;
             hash-1 {
-                algo = "sha1";
+                algo = "sha256";
             };
         };
 
@@ -44,7 +44,7 @@
             compression = "none";
             load = <0x41800000>;
             hash-1 {
-                algo = "sha1";
+                algo = "sha256";
             };
         };
 
@@ -56,7 +56,7 @@
             compression = "none";
             load = <0x41800000>;
             hash-1 {
-                algo = "sha1";
+                algo = "sha256";
             };
         };
 
@@ -68,7 +68,7 @@
             compression = "none";
             load = <0x41800000>;
             hash-1 {
-                algo = "sha1";
+                algo = "sha256";
             };
         };
 
@@ -80,7 +80,7 @@
             compression = "none";
             load = <0x41800000>;
             hash-1 {
-                algo = "sha1";
+                algo = "sha256";
             };
         };
     };
@@ -90,28 +90,28 @@
 
         config-v2.4.0 {
             description = "turing-pi v2.4 configuration";
-            kernel = "kernel6_18";
+            kernel = "kernel7_3";
             fdt = "fdt-v2.4.0";
             compatible = "turing,pi2", "allwinner,sun8i-t113s";
         };
 
         config-v2.5.0 {
             description = "turing-pi v2.5 configuration";
-            kernel = "kernel6_18";
+            kernel = "kernel7_3";
             fdt = "fdt-v2.5.0";
             compatible = "turing,pi2", "allwinner,sun8i-t113s";
         };
 
         config-v2.5.1 {
             description = "turing-pi v2.5.1 configuration";
-            kernel = "kernel6_18";
+            kernel = "kernel7_3";
             fdt = "fdt-v2.5.1";
             compatible = "turing,pi2", "allwinner,sun8i-t113s";
         };
 
         config-v2.5.2 {
             description = "turing-pi v2.5.2 configuration";
-            kernel = "kernel6_18";
+            kernel = "kernel7_3";
             fdt = "fdt-v2.5.2";
             compatible = "turing,pi2", "allwinner,sun8i-t113s";
         };

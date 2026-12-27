@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-2.0+
+# The 2024 trial rootfs has a UBI-only boot script. Boot its matching FIT
+# from FAT and identify the SD rootfs by GPT UUID, independent of MMC numbering.
+# Keep commands on individual lines for U-Boot's old Hush parser.
+if test "${devtype}" = mmc && test -n "${tpi_fit_config}"; then
+    if part uuid mmc ${devnum}:2 sd_root_uuid && test -n "${sd_root_uuid}"; then
+        if load mmc ${devnum}:1 ${loadaddr} /boot/turing-pi2.itb; then
+            echo SD test: ${tpi_fit_config} root=PARTUUID=${sd_root_uuid}
+            setenv bootargs loglevel=4 cma=8M init=/sbin/preinit rootwait=5 root=PARTUUID=${sd_root_uuid} ${bootmode} tp2sd
+            bootm ${loadaddr}#${tpi_fit_config}#locked
+        fi
+    fi
+fi
+echo SD test boot failed

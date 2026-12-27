@@ -163,34 +163,23 @@ impl BmcApplication {
         self.initialize_cooling().await
     }
 
-    /// Prefer live sysfs state so a daemon restart does not flip running nodes.
-    /// When every node reads off (typical after a full BMC reboot on a
-    /// non-latching mux), restore the last requested persistency mask.
+    /// Adopt the pre-request snapshot without switching any running slot.
     async fn initialize_power(&self) -> anyhow::Result<()> {
-        match self.power_controller.read_supply_mask().await {
-            Ok(0) => {
+        match self.power_controller.startup_mask() {
+            None => {
                 let persisted = self.app_db.try_get::<u8>(ACTIVATED_NODES_KEY).await?;
                 if persisted != 0 {
-                    info!(
-                        "power sysfs reports all nodes off; restoring persistency {:#06b}",
-                        persisted
-                    );
+                    info!("cold boot: restoring persisted power mask {persisted:#06b}");
                     self.activate_slot(persisted, 0b1111).await?;
                 }
             }
-            Ok(hw) => {
-                info!("syncing persistency from hardware power mask {:#06b}", hw);
+            Some(hw) => {
+                info!("adopting live power mask {hw:#06b}");
                 self.app_db.try_set(ACTIVATED_NODES_KEY, hw).await?;
                 self.power_controller
                     .power_led(hw != 0)
                     .await
                     .unwrap_or_else(|e| tracing::warn!("power LED error: {:#}", e));
-            }
-            Err(e) => {
-                tracing::warn!(
-                    "cannot read power sysfs ({:#}), leaving all slots unchanged",
-                    e
-                );
             }
         }
         Ok(())

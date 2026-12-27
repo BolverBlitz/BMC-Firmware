@@ -417,9 +417,9 @@ diff --git a/include/ubi_uboot.h b/include/ubi_uboot.h
 index ea0db69c72a..30204901c71 100644
 --- a/include/ubi_uboot.h
 +++ b/include/ubi_uboot.h
-@@ -51,6 +51,15 @@ extern int ubi_part(char *part_name, const char *vid_header_offset);
- extern int ubi_volume_write(char *volume, void *buf, loff_t offset, size_t size);
- extern int ubi_volume_read(char *volume, char *buf, loff_t offset, size_t size);
+@@ -75,6 +75,15 @@
+  */
+ int ubi_part(const char *part_name, const char *vid_header_offset);
  
 +#ifdef CONFIG_DM_MTD
 +extern int ubi_dm_bind(unsigned int);
@@ -430,9 +430,9 @@ index ea0db69c72a..30204901c71 100644
 +int ubi_find_volume_dev(struct udevice *ubi_dev, const char *name,
 +			struct udevice **vol_dev);
 +
- extern struct ubi_device *ubi_devices[];
- int cmd_ubifs_mount(char *vol_name);
- int cmd_ubifs_umount(void);
+ /**
+  * ubi_volume_write() - write data to UBI volume
+  * @volume: name of the volume to write to
 -- 
 2.50.1 (Apple Git-155)
 

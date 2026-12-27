@@ -11,7 +11,7 @@ Stop on the first failure. Firmware Upgrade, Flash Node, Reset Network, and Rebo
    - Firmware version matches `cat /etc/os-release` on the board (`VERSION=`).
    - Daemon version is `v2.4.0`.
    - BMC UI is `v3.3.8`.
-   - Buildroot release is `2026.08`.
+   - Buildroot release is `2026.11` on the new image. The earlier SD kernel trial uses `2026.08`.
    - Build time is a date, not blank.
 
 ## Login

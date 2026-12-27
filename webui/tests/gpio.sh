@@ -13,14 +13,16 @@ deps = {}
 for line in open(sys.argv[1]):
     item = json.loads(line)
     name = item.get("target", {}).get("name")
-    if name in ("anyhow", "gpiod", "tokio", "tracing") and item["reason"] == "compiler-artifact":
+    if name in ("anyhow", "gpiod", "tokio", "tracing", "nix") and item["reason"] == "compiler-artifact":
         deps[name] = next(f for f in item["filenames"] if f.endswith(".rlib"))
-assert len(deps) == 4
+assert len(deps) == 5
 print("-Ldependency=" + str(Path(deps["gpiod"]).parent))
 for name, path in deps.items():
     print("--extern=" + name + "=" + path)
 PY
 cp "$here/gpio.rs" bmcd/src/hal/helpers.rs "$lab/"
+mkdir "$lab/power_controller"
+sed 's@/dev/mem@/sys/bus/platform/devices/tp2-sram-fixture@g' bmcd/src/hal/power_controller/latch.rs > "$lab/power_controller/latch.rs"
 sed -E 's@/dev/gpiochip[12]@/dev/null@g' "${2:-bmcd/src/hal/power_controller.rs}" > "$lab/power_controller.rs"
 cd "$lab"
 cc -Wall -Werror -c "$here/gpio.c" -o driver.o

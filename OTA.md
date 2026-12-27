@@ -1,6 +1,165 @@
 # OTA-Firmware bauen
 
+## Linux 7.3.11 mit Buildroot 2026.11 auf Board 2.5.2
+
+Der SD-Test mit U-Boot 2026.10 und Linux 7.3.11 lief zunächst mit
+Buildroot 2026.08. Der Wechsel auf 2026.11 erneuert auch die Programme und
+Bibliotheken. Das neue SD-Testimage zuerst im Wartungsfenster prüfen.
+Beim Wechsel vom SD-System zum NAND bleiben die beiden beschreibbaren
+Overlays getrennt. Geänderte Konten, Netzwerkeinstellungen und Schlüssel
+von der SD werden nicht automatisch in den NAND übernommen.
+
+| Datei | Wirkung |
+| --- | --- |
+| `01-SD-Test/*SD-TEST.img` | Start von SD mit U-Boot 2026.10, ohne Installer. |
+| `02-OTA-Trial/*Uboot2024-TRIAL.tpu` | Einmaliger NAND-Test mit dem vorhandenen U-Boot 2024.01. Das Skript wählt die Boardversion über `tpi_info` aus und setzt `tp2trial`. |
+| `03-NAND-Erase/*INSTALL-ERASE.img` | Separate SD-Neuinstallation einschließlich U-Boot 2026.10. **Formatiert den UBI-Bereich und löscht Einstellungen, Konten und Rückfallfirmware.** |
+
+### Empfohlener Weg mit dem vorhandenen NAND-Bootloader
+
+1. Konfiguration und wichtige Daten extern sichern. Rettungskarte und
+   BMC-UART bereithalten. Nodes vor jedem BMC-Neustart sauber herunterfahren.
+2. Nach dem SD-Test ausschalten, Testkarte entfernen und vom NAND starten.
+   In der Konsole U-Boot 2024.01 und unter Linux `cat /proc/cmdline` prüfen.
+   Nur bei `ubi.block=0,rootfs` und `normalboot` fortfahren. Bei `tp2sd`,
+   `tp2trial`, `rootfs_new`, `safemode` oder ungeklärtem Zustand abbrechen.
+3. Mit `ubinfo -a` und `fw_printenv nextboot` prüfen, ob ein Update aussteht.
+   Ein fehlender Eintrag ist bei lesbarer Umgebung normal. Bei Lesefehlern,
+   CRC-Fehlern oder einem offenen Startauftrag zuerst die Ursache klären.
+   Der Updater kann ältere inaktive `rootfs*`-Volumes löschen. Das aktuelle
+   Test-OTA benötigt 46.837.760 Byte. Mit `df -k /tmp` mindestens 45.740 KiB
+   freien Platz plus Arbeitsreserve prüfen. Das neue Volume braucht 370 LEBs
+   zu je 126.976 Byte, frei oder aus ersetzbaren inaktiven Volumes.
+   Auch prüfen, ob alte Dateien im Overlay die neue Firmware verdecken,
+   insbesondere eigene Startskripte, `/opt/tp2-web` und `/usr/bin/bmcd`.
+4. Im Verzeichnis `02-OTA-Trial` mit `sha256sum -c *.sha256` prüfen und nur
+   die dortige `.tpu` in der WebUI hochladen. UART beim Neustart mitlesen.
+   Erwartet werden `ubi.block=0,rootfs_new`, `tp2trial`, `uname -r` mit
+   `7.3.11` und `VERSION_ID=2026.11` in `/etc/os-release`. Die BMC-Version
+   bleibt `v2.4.0` und reicht allein zur Identifikation nicht aus.
+5. SSH, HTTPS, Temperatur, Konsole, Switch und Node-Status kontrollieren.
+   Bei Problemen ohne Bestätigung regulär neu starten. Vorherigen Stand
+   prüfen. Erst nach erfolgreichem Test **Dauerhaft übernehmen** wählen.
+   Änderungen im gemeinsamen NAND-Overlay bleiben auch beim Rückfall bestehen.
+
+### Getrennte Testpakete bauen
+
+Im Linux-Checkout mit einem frischen Buildroot 2026.11 und einem
+Cortex-A7-SoftFP-SDK mit GCC 15, glibc und 6.18-Headern ausführen.
+`OUTPUT` bezeichnet den geprüften Buildroot-Output mit U-Boot 2026.10,
+Hostwerkzeugen und `installer.cpio.gz`. `REFERENCE` ist die über SHA-256
+festgelegte `TP2-OTA-TRIAL-Uboot2024-Linux7.3.11-BR2026.08.tpu` mit dem
+getesteten FIT, den fünf Modulen und dem U-Boot-2024-Startskript.
+
+```bash
+bash scripts/build-trial-userspace.sh "$BR" "$SDK"
+bash scripts/package-nand-trial.sh "$OUTPUT" "$BR/output/images/rootfs.erofs" \
+    "$REFERENCE" dist/TP2-NAND-7.3.11/Buildroot-2026.11
+```
+
+Diese Skripte erstellen lokale Dateien. Die Prüfung mit
+`scripts/check-nand-trial.sh` simuliert die Startauswahl und die manuelle
+Übernahme mit nachgebildeten UBI-Volumes. Ein echter NAND-Kaltstart bleibt
+ein eigener Hardwaretest.
+
+## U-Boot 2026.10 von SD testen
+
+Ein OTA-Update tauscht das Root-Dateisystem aus. Der Bootloader im NAND
+bleibt dabei erhalten. Für das Testboard mit U-Boot 2024.01 lässt sich die
+vorhandene v2.4.0 als `.tpu` mit dem neuen Bootloader auf einer SD-Karte
+kombinieren. Das Testimage enthält weder `install.txt` noch `install.img`.
+**Das reguläre SD-Image aus dem vollständigen Build startet den NAND-Installer.**
+
+Nach einem [regulären Build](#reguläre-firmware-komplett-aus-den-quellen-bauen)
+unter Linux im Projektordner ausführen. Für einen vorhandenen Buildroot-Baum
+mit fertig gebauten Host-Werkzeugen genügt es, zuerst den Bootloader mit
+`bash scripts/build.sh --package uboot` zu aktualisieren.
+
+```bash
+firmware=dist/TP2-Monorepo/TP2-v2.4.0-Uboot2024-QoS-TEST-20261226-125702.tpu
+bash scripts/build-uboot-sd.sh buildroot/output "$firmware" dist/TP2-SD-TEST-2026.10.img
+(cd dist && sha256sum -c TP2-SD-TEST-2026.10.img.sha256)
+```
+
+Das Skript übernimmt Kernel und Device Trees aus der angegebenen Firmware.
+Das Startskript auf der FAT-Partition wählt die Board-Version aus dem EEPROM,
+aktiviert das `locked`-Overlay und startet das unveränderte EROFS auf Partition 2.
+Einstellungen aus dem NAND-Overlay werden beim SD-Start nicht übernommen.
+
+1. Nodes sauber herunterfahren und die Stromversorgung trennen. Nur die
+   **SD-TEST**-Datei als komplettes Abbild auf eine entbehrliche microSD
+   schreiben. Dabei gehen vorhandene Daten auf der Karte verloren.
+2. Karte einsetzen, Konsole am BMC mit 115200 Baud, 8N1 öffnen und einschalten.
+   Auf `U-Boot SPL 2026.10`, `U-Boot 2026.10` und auf dem Board 2.5.2 auf
+   `SD test: config-v2.5.2 root=PARTUUID=…` achten.
+3. Unter Linux mit `cat /proc/cmdline` die Angaben `tp2sd` und
+   `root=PARTUUID=…` prüfen. Netzwerk, WebUI und Node-UARTs testen.
+   Während des SD-Tests kein OTA starten.
+4. Zum Rückwechsel sauber herunterfahren, stromlos machen, Karte entfernen
+   und einschalten. Ein erfolgreicher SD-Start prüft noch keinen NAND-Kaltstart.
+
+### Dauerhafte Neuinstallation auf dem BMC
+
+Die [offizielle Anleitung zur SD-Neuinstallation](https://docs.turingpi.com/docs/turing-pi2-bmc-v1x-to-v2x)
+erklärt die Bestätigung über UART oder KEY1 und die LED-Signale. Für Linux
+7.3.11 mit Buildroot 2026.11 das [Release-Paket](releases/2.4.0-linux7.3.11-br2026.11/README.md)
+verwenden. Nur das entpackte `INSTALL-ERASE.img` enthält den vollständigen
+Installer mit dem für U-Boot 2026.10 vorgesehenen NAND-Startskript.
+
+**Der Installer formatiert den UBI-Bereich im NAND. Dabei gehen BMC-Konten,
+Einstellungen, SSH-Schlüssel und die vorige Firmware verloren.** Vorher die
+aktuellen Daten extern sichern und eine funktionierende Rettungskarte bereithalten.
+Erst nach einem erfolgreichen SD-Test fortfahren. Das Testimage lässt sich
+durch Anlegen von `install.txt` allein nicht zum Installer machen.
+
+Mit der gleichen Firmware und dem `installer.cpio.gz` aus dem Buildroot-Output
+lässt sich das separate Installationsimage bauen.
+
+```bash
+bash scripts/build-uboot-sd.sh --installer buildroot/output "$firmware" dist/TP2-NAND-INSTALL-2026.10.img
+(cd dist && sha256sum -c TP2-NAND-INSTALL-2026.10.img.sha256)
+```
+
+Das Installationsimage auf eine zweite Karte schreiben und den BMC davon
+starten. Die Neuinstallation erst am seriellen Prompt mit `CONFIRM` freigeben.
+Auch drei schnelle Tastendrücke können sie auslösen. Stromversorgung bis zur
+`DONE`-Meldung stabil halten. Danach die Karte entnehmen und ohne SD starten.
+Beide Versionsmeldungen müssen wieder 2026.10 zeigen. Unter Linux muss
+`cat /proc/cmdline` jetzt `ubi.block=0,rootfs` enthalten.
+
 ## Für unser Testboard mit U-Boot 2024.01
+
+### Node-Versorgung beim BMC-Upgrade auf Board 2.5.2
+
+Für den Test das [vollständige Image mit neu gebautem Kernel](#separater-test-mit-neu-gebautem-kernel)
+verwenden. Bei einem BMC-Warmstart übernimmt `bmcd` die vier Enable-Signale
+aus dem GPIO-Latch, bevor es die Ausgänge anfordert. Linux 6.18 kann die
+Regler zu diesem Zeitpunkt noch als `disabled` melden. Ist die ATX-Versorgung
+aus, greift wie beim Kaltstart die gespeicherte Belegung.
+
+Der Port basiert auf [bmcd #58](https://github.com/excavador-turing/bmcd/pull/58),
+[bmcd #61](https://github.com/excavador-turing/bmcd/pull/61) und
+[Firmware #104](https://github.com/excavador-turing/BMC-Firmware/pull/104).
+Der neue Kernel stellt die Werte schreibgeschützt bereit. Bei älteren Kerneln
+ohne diese Schnittstelle liest der Dienst den SRAM über `/dev/mem`.
+Bei ungültiger Bootkennung oder unlesbarem Zustand bricht `bmcd` vor dem
+Anfordern der Enable-Leitungen ab. In diesem Fall über SSH oder die serielle
+Konsole die Meldung `reading node power latch` prüfen. Die WebUI bleibt dann
+bis zum erfolgreichen Dienststart unerreichbar.
+
+**Erster Test im Wartungsfenster** mit gesichertem Rückweg und unkritischen
+Test-Nodes. Eine Rückkehr zur alten Firmware kann die Nodes erneut abschalten.
+
+1. Einen Slot ausgeschaltet lassen. Auf jedem laufenden Linux-Node vor dem
+   Upgrade `cat /proc/sys/kernel/random/boot_id /proc/uptime` ausführen.
+2. Nach dem BMC-Teststart auf dem BMC `cat /sys/bus/platform/devices/gpio-latch/shadow_valid`
+   (erwartet `1`) und `cat /sys/bus/platform/devices/gpio-latch/shadow` prüfen.
+   Bei vier laufenden Nodes sind die unteren neun Bits normalerweise `0x01f`.
+3. Der ausgeschaltete Slot muss aus bleiben. Für jeden laufenden Node müssen
+   Boot-ID und fortlaufende Uptime den Betrieb bestätigen. Ein kurzzeitiger
+   Netzwerkverlust beim Neustart des Switches allein belegt keinen Stromausfall.
+   Für den Nachweis einer unterbrechungsfreien Spannung die Versorgung am
+   jeweiligen Slot messen.
 
 ### Firmware v2.4.0 mit BMC-Temperatursensor
 
@@ -122,7 +281,10 @@ und den aktiven Startmodus vor dem Upload erneut prüfen.
 wsl.exe -d Ubuntu-22.04 -- bash -lc "bash scripts/build-trial-ota.sh"
 ```
 
-Das Skript baut WebUI, bmcd, die Device Trees mit Temperatursensor und den Linux-Kernel mit Switch-QoS neu.
+Das Skript baut WebUI, bmcd, die Device Trees mit Temperatursensor und den Linux-Kernel mit Switch-QoS und [UART-Korrektur](docs/uart/README.md#ursache-und-kernelkorrektur) neu.
+Für die UART-Korrektur diesen vollständigen Build verwenden. `--thermal` und
+`--users-only` behalten den bisherigen Kernel. Nach dem Teststart auch den
+[Empfang bei zunächst ausgeschaltetem Node prüfen](docs/uart/README.md#nach-einem-firmwarewechsel-prüfen).
 Es verwendet die vorbereitete Umgebung `~/rkweb` in WSL und das lokale
 PR-258-Testimage unter `dist/TP2-PR258/OTA-Test/`.
 Beides liegt außerhalb von Git. Die übrigen Programme kommen aus dem Testimage.
@@ -148,5 +310,5 @@ Nach Änderungen an den drei Anwendungen vor dem nächsten Build einmal
 Bei einem bestehenden Kernel-Build nach Änderungen an den Linux-Patches
 vorher `make -C buildroot linux-dirclean` ausführen.
 
-**Für den Benutzertest auf U-Boot 2024.01 die Option `--users-only` verwenden.**
-Der reguläre Build erwartet eine andere Boot-Konfiguration und enthält keine experimentelle Switch-QoS-Erweiterung.
+Der reguläre Build erwartet die Boot-Konfiguration des neuen U-Boot.
+Für U-Boot 2024.01 das oben beschriebene separate Test-OTA verwenden.

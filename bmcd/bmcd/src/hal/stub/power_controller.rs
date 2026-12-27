@@ -19,7 +19,7 @@ use tracing::warn;
 pub struct PowerController;
 
 impl PowerController {
-    pub fn new(_is_latching_system: bool) -> anyhow::Result<Self> {
+    pub fn new(_is_legacy_dts: bool) -> anyhow::Result<Self> {
         Ok(PowerController)
     }
 
@@ -49,8 +49,8 @@ impl PowerController {
         Ok(())
     }
 
-    pub async fn read_supply_mask(&self) -> anyhow::Result<u8> {
-        Ok(0)
+    pub fn startup_mask(&self) -> Option<u8> {
+        None
     }
 
     pub async fn read_node_power(&self, _node: NodeId) -> anyhow::Result<bool> {
