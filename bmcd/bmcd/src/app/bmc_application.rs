@@ -459,6 +459,23 @@ impl BmcApplication {
         Ok(())
     }
 
+    pub async fn shutdown(&self) -> anyhow::Result<()> {
+        self.app_db.sync_all().await?;
+        // The front-panel status LED stays on until Linux shuts down the GPIO LEDs.
+        if let Err(e) = self.power_controller.status_led(true).await {
+            tracing::warn!("status_led: {e:#}");
+        }
+        let result = tokio::process::Command::new("/sbin/shutdown")
+            .args(["-h", "now"])
+            .status()
+            .await;
+        if !matches!(&result, Ok(status) if status.success()) {
+            let _ = self.power_controller.status_led(false).await;
+            anyhow::bail!("shutdown failed: {}", result?);
+        }
+        Ok(())
+    }
+
     #[instrument(skip(self))]
     pub async fn set_node_info(&self, new_info: HashMap<NodeId, NodeInfo>) -> anyhow::Result<()> {
         let mut stored_nodes = self.app_db.try_get::<NodeInfos>(NODE_INFO_KEY).await?;

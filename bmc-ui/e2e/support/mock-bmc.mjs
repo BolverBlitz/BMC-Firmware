@@ -75,6 +75,10 @@ const server = createServer(async (req, res) => {
   if (url.pathname === "/api/bmc/permissions") {
     return send(res, 200, { ...builtinUser.permissions, admin: true });
   }
+  if (req.method === "POST" && url.pathname === "/api/bmc/shutdown") {
+    res.writeHead(202);
+    return res.end();
+  }
   if (url.pathname === "/api/bmc/time") {
     if (req.method === "PUT") {
       const { ntp_server } = JSON.parse(body);

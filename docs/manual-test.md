@@ -2,7 +2,7 @@
 
 Board is booted from the image that pins bmcd `f3b8f37` (crate `2.4.0`) and BMC-UI `v3.3.8`. Browser is `https://<bmc>/`. SSH user is the board login.
 
-Stop on the first failure. Firmware Upgrade, Flash Node, Reset Network, and Reboot change the board. Run those last.
+Stop on the first failure. Firmware Upgrade, Flash Node, Reset Network, Reboot, and Shut down change the board. Run those last.
 
 ## HTTP redirect
 
@@ -77,7 +77,16 @@ Do not run these against a module you cannot reinstall.
 ## Reset and reboot
 
 1. **Info** → **Reset Network**. Confirm `br0` gets an address again and the UI loads.
-2. **Info** → **Reboot** and confirm. The board returns, the UI login works, and **About** versions are unchanged.
+2. **Settings** → **System** → **Reboot** and confirm. The board returns, the UI login works, and **About** versions are unchanged.
+
+## BMC shutdown
+
+1. Use a maintenance window. Shut down all running nodes from their operating systems. Connect the BMC serial console and monitor the front panel status LED if fitted.
+2. Sign in with only global Node Power permission. Under **Settings** → **System**, **Reboot** is enabled and **Shut down** is disabled.
+3. Sign in as an administrator. Choose **Shut down**, cancel, and check that the BMC remains reachable.
+4. Save a change to a node name, then confirm **Shut down**. Check for one `POST /api/bmc/shutdown` with HTTP 202. The page should say shutdown is in progress. Losing the connection alone does not confirm a halt.
+5. Verify the status LED lights up, then goes out during shutdown. Wait for the final halt or power-down message on the BMC serial console and check that the BMC stays stopped. Verify there are no filesystem errors or automatic restarts.
+6. Disconnect and restore power. Check that the BMC boots, the saved node name persists, and the previous node power settings are unchanged. Restore the original name.
 
 ## Hardware script
 

@@ -52,6 +52,13 @@ const translations = {
     save: "保存",
     saved: "用户更改已保存。",
     rebootButton: "重启",
+    shutdownButton: "关机",
+    shutdownModalTitle: "关闭 BMC？",
+    shutdownModalDescription:
+      "请先通过各节点的操作系统关闭所有运行中的节点。此操作仅关闭 BMC。如需再次启动 BMC，请断开电源后重新接通。",
+    shutdownStarted:
+      "BMC 正在关机。请等前面板的状态指示灯亮起再熄灭后再断开电源。如果没有指示灯，请等待 BMC 串口控制台显示系统已停止的消息。",
+    shutdownFailed: "尚未确认关机。请保持电源连接。",
     reloadDaemonButton: "重新加载守护进程",
     rebootModalTitle: "是否要重启？",
     rebootModalDescription: "请注意，节点将在重启过程中断电。",

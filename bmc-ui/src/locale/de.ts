@@ -60,6 +60,14 @@ const translations = {
     save: "Speichern",
     saved: "Nutzeränderungen gespeichert.",
     rebootButton: "Neustarten",
+    shutdownButton: "Herunterfahren",
+    shutdownModalTitle: "BMC herunterfahren?",
+    shutdownModalDescription:
+      "Fahre zuerst alle laufenden Nodes über ihr Betriebssystem herunter. Diese Aktion stoppt nur den BMC. Um ihn wieder zu starten, musst du die Stromversorgung trennen und wieder anschließen.",
+    shutdownStarted:
+      "Der BMC fährt herunter. Trenne den Strom erst, wenn die Status-LED an der Front aufgeleuchtet und wieder erloschen ist. Ohne LED warte auf die Haltmeldung an der seriellen BMC-Konsole.",
+    shutdownFailed:
+      "Herunterfahren nicht bestätigt. Lass den Strom angeschlossen.",
     reloadDaemonButton: "Daemon neu laden",
     rebootModalTitle: "Möchten Sie neu starten?",
     rebootModalDescription:

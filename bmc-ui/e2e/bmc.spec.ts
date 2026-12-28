@@ -420,6 +420,73 @@ test("settings contain BMC maintenance and link to firmware and users", async ({
   await expect(main.getByText("turing", { exact: true })).toBeVisible();
 });
 
+test("BMC shutdown requires confirmation and only requests a halt", async ({
+  page,
+}) => {
+  await page.addInitScript(() => localStorage.setItem("i18nextLng", "de"));
+  await page.goto("/settings");
+  const requests: string[] = [];
+  page.on("request", (request) => {
+    const url = new URL(request.url());
+    if (
+      url.pathname === "/api/bmc/shutdown" ||
+      url.searchParams.get("opt") === "set"
+    )
+      requests.push(`${request.method()} ${url.pathname}${url.search}`);
+  });
+  const button = page.getByRole("button", {
+    name: "Herunterfahren",
+    exact: true,
+  });
+  const dialog = page.getByRole("dialog", { name: "BMC herunterfahren?" });
+  await button.click();
+  await expect(dialog).toContainText("alle laufenden Nodes");
+  await dialog.getByRole("button", { name: "Abbrechen" }).click();
+  await expect(dialog).toBeHidden();
+  expect(requests).toEqual([]);
+  await button.click();
+  await dialog.getByRole("button", { name: "Herunterfahren" }).click();
+  await expect(page.locator("main").getByRole("status")).toContainText(
+    "Der BMC fährt herunter"
+  );
+  await expect(button).toHaveCount(0);
+  expect(requests).toEqual(["POST /api/bmc/shutdown"]);
+});
+
+test("rejected BMC shutdown keeps the controls available on mobile", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.route("**/api/bmc/shutdown", (route) =>
+    route.fulfill({ status: 409, body: "Transfer in progress" })
+  );
+  await page.goto("/settings");
+  const button = page.getByRole("button", { name: "Shut down", exact: true });
+  await button.click();
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: "Shut down" })
+    .click();
+  await expect(
+    page.getByText("Shutdown unconfirmed. Keep power connected.")
+  ).toBeVisible();
+  await expect(button).toBeEnabled();
+  await expect(page.getByText(/The BMC is shutting down/)).toHaveCount(0);
+});
+
+test("node power permission alone cannot shut down the BMC", async ({
+  page,
+}) => {
+  await page.route("**/api/bmc/permissions", (route) =>
+    route.fulfill({ json: { admin: false, node_power: true } })
+  );
+  await page.goto("/settings");
+  await expect(
+    page.getByRole("button", { name: "Reboot", exact: true })
+  ).toBeEnabled();
+  await expect(page.getByRole("button", { name: "Shut down" })).toBeDisabled();
+});
+
 test("stock sshd allows password accounts without managed keys", async ({
   page,
 }) => {

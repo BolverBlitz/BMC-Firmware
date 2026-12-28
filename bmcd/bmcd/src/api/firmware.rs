@@ -1,7 +1,7 @@
 //! Confirm a one-shot U-Boot trial without rebooting or uploading another image.
 use crate::app::upgrade_worker::UBI_UPDATE;
 use crate::authentication::authentication_service::require_admin;
-use crate::streaming_data_service::{StreamingDataService, StreamingState};
+use crate::streaming_data_service::StreamingDataService;
 use actix_web::{error, post, web, HttpRequest, HttpResponse};
 use serde::Deserialize;
 use std::fs;
@@ -127,11 +127,15 @@ pub(super) async fn confirm_trial(
         .status(None)
         .await
         .map_err(error::ErrorInternalServerError)?;
-    if matches!(*status, StreamingState::Transferring(_)) {
-        return Err(error::ErrorConflict("Transfer in progress"));
+    if status.is_busy() {
+        return Err(error::ErrorConflict("Transfer or shutdown in progress"));
     }
+    // Reserve UBI before queueing work, even if the request is later dropped.
+    let guard = UBI_UPDATE
+        .try_lock()
+        .map_err(|_| error::ErrorConflict("Firmware update in progress"))?;
     let result = web::block(move || {
-        let _guard = UBI_UPDATE.try_lock().map_err(|_| Failure::Conflict)?;
+        let _guard = guard;
         confirm(Path::new("/"), &body.trial_id, || {
             // Same atomic rename as S99postupdate, with both source names fixed.
             Command::new("/usr/sbin/ubirename")

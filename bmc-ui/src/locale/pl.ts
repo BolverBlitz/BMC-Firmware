@@ -58,6 +58,13 @@ const translations = {
     save: "Zapisz",
     saved: "Zapisano zmiany użytkownika.",
     rebootButton: "Uruchom ponownie",
+    shutdownButton: "Wyłącz",
+    shutdownModalTitle: "Wyłączyć BMC?",
+    shutdownModalDescription:
+      "Najpierw zamknij system operacyjny każdego działającego węzła. Ta czynność zatrzymuje tylko BMC. Aby ponownie uruchomić BMC, odłącz i podłącz zasilanie.",
+    shutdownStarted:
+      "Trwa wyłączanie BMC. Przed odłączeniem zasilania poczekaj, aż dioda stanu na panelu przednim zaświeci się i zgaśnie. Jeśli nie ma diody, poczekaj na komunikat o zatrzymaniu systemu w konsoli szeregowej BMC.",
+    shutdownFailed: "Nie potwierdzono wyłączenia. Nie odłączaj zasilania.",
     reloadDaemonButton: "Przeładuj demona",
     rebootModalTitle: "Czy chcesz ponownie uruchomić?",
     rebootModalDescription:

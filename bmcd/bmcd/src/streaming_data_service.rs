@@ -72,6 +72,25 @@ impl StreamingDataService {
         }
     }
 
+    /// Reserve the same slot used by uploads until init has accepted shutdown.
+    /// A failed attempt leaves the previous transfer result intact.
+    pub async fn try_shutdown<E>(
+        &self,
+        shutdown: impl Future<Output = Result<(), E>>,
+    ) -> Result<bool, E> {
+        // A trial confirmation holds this lock while it renames firmware volumes.
+        // Never queue a shutdown behind a request that is still in progress.
+        let Ok(mut status) = self.status.try_lock() else {
+            return Ok(false);
+        };
+        if status.state.is_busy() {
+            return Ok(false);
+        }
+        shutdown.await?;
+        status.state = StreamingState::ShuttingDown;
+        Ok(true)
+    }
+
     ///  Initialize [`StreamingDataService`] for chunked file transfer. Calling
     ///  this function cancels any ongoing transfers and resets the internal
     ///  state of the service to `StreamingState::Ready` before going to
@@ -83,7 +102,7 @@ impl StreamingDataService {
     ) -> Result<u32, StreamingServiceError> {
         // Reserve the slot until the owner and handle have been installed together.
         let mut status = self.status.lock().await;
-        if matches!(status.state, StreamingState::Transferring(_)) {
+        if status.state.is_busy() {
             return Err(StreamingServiceError::WrongState(
                 status.state.to_string(),
                 "Ready, Done, or Error".to_string(),
@@ -326,12 +345,17 @@ impl From<StreamingServiceError> for LegacyResponse {
 #[derive(Serialize)]
 pub enum StreamingState {
     Ready,
+    ShuttingDown,
     Transferring(TransferContext),
     Done(Duration, u64),
     Error(String),
 }
 
 impl StreamingState {
+    pub fn is_busy(&self) -> bool {
+        matches!(self, Self::Transferring(_) | Self::ShuttingDown)
+    }
+
     /// returns the error message when self == `StreamingState::Error(msg)`.
     /// Otherwise returns `None`.
     pub fn error_message(&self) -> Option<&str> {
@@ -346,6 +370,7 @@ impl Display for StreamingState {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             StreamingState::Ready => f.write_str("Ready"),
+            StreamingState::ShuttingDown => f.write_str("Shutting down"),
             StreamingState::Transferring(_) => f.write_str("Transferring"),
             StreamingState::Done(_, _) => f.write_str("Done"),
             StreamingState::Error(_) => f.write_str("Error"),
@@ -358,19 +383,54 @@ mod tests {
     use super::*;
 
     #[tokio::test]
-    async fn transfer_status_stays_private_after_cancellation() {
+    async fn accepted_shutdown_blocks_new_transfers() {
         let service = StreamingDataService::new();
-        let (_, progress_watcher) = watch::channel(0);
-        let request = TransferRequest {
+        assert_eq!(
+            service.try_shutdown(async { Ok::<_, ()>(()) }).await,
+            Ok(true)
+        );
+        assert!(service.status(None).await.unwrap().is_busy());
+        assert!(service
+            .request_transfer(pending_transfer(), None)
+            .await
+            .is_err());
+    }
+
+    fn pending_transfer() -> TransferRequest {
+        TransferRequest {
             process_name: "Node 3".into(),
             size: 12,
             sender: None,
-            progress_watcher,
+            progress_watcher: watch::channel(0).1,
             worker: Box::pin(std::future::pending()),
             cancel: CancellationToken::new(),
-        };
+        }
+    }
+
+    #[tokio::test]
+    async fn active_transfer_or_confirmation_prevents_shutdown() {
+        let service = StreamingDataService::new();
+        let confirmation = service.status(None).await.unwrap();
+        assert_eq!(
+            service.try_shutdown::<()>(async { panic!() }).await,
+            Ok(false)
+        );
+        drop(confirmation);
+        service
+            .request_transfer(pending_transfer(), None)
+            .await
+            .unwrap();
+        assert_eq!(
+            service.try_shutdown::<()>(async { panic!() }).await,
+            Ok(false)
+        );
+    }
+
+    #[tokio::test]
+    async fn transfer_status_stays_private_after_cancellation() {
+        let service = StreamingDataService::new();
         let id = service
-            .request_transfer(request, Some("ops".into()))
+            .request_transfer(pending_transfer(), Some("ops".into()))
             .await
             .unwrap();
         assert!(service.status(Some("other")).await.is_err());

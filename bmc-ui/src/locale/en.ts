@@ -53,6 +53,13 @@ const translations = {
     save: "Save",
     saved: "User changes saved.",
     rebootButton: "Reboot",
+    shutdownButton: "Shut down",
+    shutdownModalTitle: "Shut down the BMC?",
+    shutdownModalDescription:
+      "Shut down each running node using its operating system first. This action stops only the BMC. To start it again, disconnect and reconnect power.",
+    shutdownStarted:
+      "The BMC is shutting down. Wait for the front panel status LED to light up and then go out before disconnecting power. Without an LED, wait for the halt message on the BMC serial console.",
+    shutdownFailed: "Shutdown unconfirmed. Keep power connected.",
     reloadDaemonButton: "Reload Daemon",
     rebootModalTitle: "Do you want to reboot?",
     rebootModalDescription:

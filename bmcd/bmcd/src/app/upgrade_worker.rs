@@ -40,7 +40,7 @@ const BLOCK_WRITE_SIZE: usize = BLOCK_READ_SIZE; // 512Kib
 const BLOCK_READ_SIZE: usize = 524288; // 512Kib
 
 // Child processes can outlive cancellation of the HTTP request or upload worker.
-pub(crate) static UBI_UPDATE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+pub(crate) static UBI_UPDATE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 // Contains collection of functions that execute some business flow in relation
 // to file transfers in the BMC. See `flash_node` and `os_update`.
@@ -105,11 +105,7 @@ impl UpgradeWorker {
         // Restore the node's pre-flash power bit so a failed flash does not
         // leave persistency and GPIOs disagreeing, and so an already-on node
         // is not forced off after a successful write.
-        let restore = if was_on {
-            node.to_bitfield()
-        } else {
-            0
-        };
+        let restore = if was_on { node.to_bitfield() } else { 0 };
         if let Err(e) = bmc.activate_slot(restore, node.to_bitfield()).await {
             tracing::error!("flash cleanup power restore: {:#}", e);
         }
@@ -166,7 +162,8 @@ impl UpgradeWorker {
         if expected_crc != dev_checksum {
             bail!(
                 "crc error. expected {}, calculated {}",
-                expected_crc, dev_checksum
+                expected_crc,
+                dev_checksum
             );
         }
 
@@ -202,15 +199,18 @@ impl UpgradeWorker {
             return Err(err.into());
         }
         drop(writer);
+        // Reserve UBI before the last cancellation check. A queued worker must
+        // not begin writing after a shutdown has already been accepted.
+        let guard = UBI_UPDATE
+            .try_lock()
+            .map_err(|_| Error::other("Firmware update in progress"))?;
         if self.cancel.is_cancelled() {
             return Err(Error::from(ErrorKind::Interrupted).into());
         }
 
         // Keep the image alive until the child exits even if our task is aborted.
         let success = spawn_blocking(move || {
-            let _guard = UBI_UPDATE
-                .try_lock()
-                .map_err(|_| Error::other("Firmware update in progress"))?;
+            let _guard = guard;
             updater.arg(staging.path().join(file_name)).status()
         })
         .await??;

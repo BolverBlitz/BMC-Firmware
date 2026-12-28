@@ -159,6 +159,22 @@ export function useRebootBMCMutation() {
   });
 }
 
+export function useShutdownBMCMutation() {
+  const api = useAxiosWithAuth();
+
+  return useMutation({
+    mutationKey: ["shutdownBMCMutation"],
+    retry: false,
+    networkMode: "always",
+    mutationFn: async () => {
+      await api.post<void>("/bmc/shutdown", undefined, {
+        timeout: 15000,
+        validateStatus: (status) => status === 202,
+      });
+    },
+  });
+}
+
 export function useReloadBMCMutation() {
   const api = useAxiosWithAuth();
 

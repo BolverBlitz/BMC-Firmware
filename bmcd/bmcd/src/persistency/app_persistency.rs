@@ -76,10 +76,16 @@ impl PersistencyBuilder {
 struct MonitorContext {
     pub file: Option<PathBuf>,
     pub inner: PersistencyStore,
+    // Both the debounce timer and shutdown can write the same .new file.
+    writer: tokio::sync::Mutex<()>,
 }
 
 impl MonitorContext {
     pub async fn commit_to_file(&self) -> anyhow::Result<MonitorEvent> {
+        let _writer = self.writer.lock().await;
+        if !self.inner.is_dirty() {
+            return Ok(MonitorEvent::PersistencyWritten);
+        }
         tracing::debug!("commiting persistency to disk");
         let Some(ref file) = self.file else {
             return Ok(MonitorEvent::PersistencyWritten);
@@ -97,6 +103,8 @@ impl MonitorContext {
         self.inner.write(pending.into_std().await).await?;
 
         tokio::fs::rename(&new, &file).await.with_context(|| {
+            // write() marked the snapshot clean, but it never became the live file.
+            self.inner.mark_dirty();
             format!(
                 "error writing persistency binary. backup available at: {}",
                 new.to_string_lossy()
@@ -107,13 +115,11 @@ impl MonitorContext {
     }
 
     pub async fn sync_all(&self) -> anyhow::Result<()> {
-        if self.inner.is_dirty() {
-            self.commit_to_file().await?;
-            if let Some(f) = &self.file {
-                let file = File::open(&f).await?;
-                file.sync_all().await?;
-                tracing::info!("persistency synced");
-            }
+        // Wait for an in-flight rename even if write() already cleared dirty.
+        self.commit_to_file().await?;
+        if let Some(f) = &self.file {
+            File::open(f).await?.sync_all().await?;
+            tracing::info!("persistency synced");
         }
         Ok(())
     }
@@ -172,6 +178,7 @@ impl ApplicationPersistency {
         let context = Arc::new(MonitorContext {
             file: can_write.then_some(path),
             inner,
+            writer: tokio::sync::Mutex::new(()),
         });
 
         if can_write {
@@ -191,6 +198,10 @@ impl ApplicationPersistency {
         };
 
         Ok(Self { context })
+    }
+
+    pub async fn sync_all(&self) -> anyhow::Result<()> {
+        self.context.sync_all().await
     }
 
     async fn filesystem_writer(
@@ -266,6 +277,25 @@ mod tests {
     use super::*;
     use tempfile::TempDir;
     use tokio::time::sleep;
+
+    #[tokio::test]
+    async fn shutdown_flushes_pending_changes_before_the_debounce_timer() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("bmcd.bin");
+        let keys = [("test", bincode::serialize(&0u8).unwrap())];
+        let db = ApplicationPersistency::new(keys.clone(), &path, Some(Duration::from_secs(60)))
+            .await
+            .unwrap();
+        db.set("test", 42u8).await;
+        // A failed rename must still leave the pending value available for retry.
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        assert!(db.sync_all().await.is_err());
+        std::fs::remove_dir(&path).unwrap();
+        db.sync_all().await.unwrap();
+        let saved = ApplicationPersistency::new(keys, path, None).await.unwrap();
+        assert_eq!(saved.get::<u8>("test").await, 42);
+    }
 
     #[tokio::test]
     async fn file_write_on_drop() {

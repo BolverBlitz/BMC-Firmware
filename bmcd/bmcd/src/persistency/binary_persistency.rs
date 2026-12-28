@@ -216,7 +216,7 @@ impl<'a> PersistencyStore {
         let previous = cache.0.insert(k, encoded.clone());
 
         if previous.as_ref() != Some(&encoded) {
-            self.dirty.store(true, Ordering::Relaxed);
+            self.mark_dirty();
 
             if let Some(observer) = cache.1.as_ref() {
                 if observer.send(Instant::now()).is_err() {
@@ -231,6 +231,10 @@ impl<'a> PersistencyStore {
 
     pub fn is_dirty(&self) -> bool {
         self.dirty.load(Ordering::Relaxed)
+    }
+
+    pub(super) fn mark_dirty(&self) {
+        self.dirty.store(true, Ordering::Relaxed);
     }
 }
 

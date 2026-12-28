@@ -15,6 +15,7 @@ pub(crate) mod fan;
 mod firmware;
 pub mod into_legacy_response;
 pub mod legacy;
+pub(crate) mod shutdown;
 pub(crate) mod time;
 pub mod users;
 use self::into_legacy_response::{LegacyResponse, LegacyResult};

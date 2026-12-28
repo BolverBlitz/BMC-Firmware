@@ -1,6 +1,6 @@
 import { useTranslation } from "react-i18next";
 
-import { Button } from "@/components/ui/button";
+import { Button, type ButtonProps } from "@/components/ui/button";
 import {
   Dialog,
   DialogContent,
@@ -26,6 +26,7 @@ interface ConfirmationModalProps {
   onClose: () => void;
   onConfirm: () => void;
   confirmLabel?: string;
+  confirmVariant?: ButtonProps["variant"];
   title: string;
   message: string | React.ReactNode;
 }
@@ -35,6 +36,7 @@ export default function ConfirmationModal({
   onClose,
   onConfirm,
   confirmLabel,
+  confirmVariant,
   title,
   message,
 }: ConfirmationModalProps) {
@@ -62,7 +64,7 @@ export default function ConfirmationModal({
             <Button type="button" variant="bw" onClick={onClose}>
               {t("ui.cancel")}
             </Button>
-            <Button type="button" onClick={onConfirm}>
+            <Button type="button" variant={confirmVariant} onClick={onConfirm}>
               {confirmLabel ?? t("ui.continue")}
             </Button>
           </DialogFooter>
@@ -90,7 +92,12 @@ export default function ConfirmationModal({
               {t("ui.cancel")}
             </Button>
           </DrawerClose>
-          <Button type="button" size="lg" onClick={onConfirm}>
+          <Button
+            type="button"
+            variant={confirmVariant}
+            size="lg"
+            onClick={onConfirm}
+          >
             {confirmLabel ?? t("ui.continue")}
           </Button>
         </DrawerFooter>

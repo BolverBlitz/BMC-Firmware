@@ -58,6 +58,13 @@ const translations = {
     save: "Guardar",
     saved: "Cambios de usuario guardados.",
     rebootButton: "Reiniciar",
+    shutdownButton: "Apagar",
+    shutdownModalTitle: "¿Apagar el BMC?",
+    shutdownModalDescription:
+      "Primero apaga cada nodo activo desde su sistema operativo. Esta acción solo detiene el BMC. Para volver a iniciarlo, desconecta y vuelve a conectar la alimentación.",
+    shutdownStarted:
+      "El BMC se está apagando. Espera a que el LED de estado del panel frontal se encienda y se apague antes de desconectar la alimentación. Si no hay LED, espera el mensaje de parada en la consola serie del BMC.",
+    shutdownFailed: "Apagado sin confirmar. Mantén la alimentación conectada.",
     reloadDaemonButton: "Recargar Daemon",
     rebootModalTitle: "¿Desea reiniciar?",
     rebootModalDescription:

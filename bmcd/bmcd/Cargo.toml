@@ -1,6 +1,6 @@
 [package]
 name = "bmcd"
-version = "2.4.2"
+version = "2.4.3"
 edition = "2021"
 license = "Apache-2.0"
 rust-version = "1.88.0"

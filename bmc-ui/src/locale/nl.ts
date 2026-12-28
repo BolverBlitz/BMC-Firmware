@@ -59,6 +59,13 @@ const translations = {
     save: "Opslaan",
     saved: "Gebruikerswijzigingen opgeslagen.",
     rebootButton: "Herstarten",
+    shutdownButton: "Afsluiten",
+    shutdownModalTitle: "De BMC afsluiten?",
+    shutdownModalDescription:
+      "Sluit eerst elke actieve node af via het eigen besturingssysteem. Deze actie stopt alleen de BMC. Koppel de voeding los en sluit deze weer aan om de BMC opnieuw te starten.",
+    shutdownStarted:
+      "De BMC wordt afgesloten. Wacht tot de statusled op het voorpaneel oplicht en weer uitgaat voordat je de voeding loskoppelt. Wacht zonder led op de stopmelding op de seriële console van de BMC.",
+    shutdownFailed: "Afsluiten niet bevestigd. Laat de voeding aangesloten.",
     reloadDaemonButton: "Daemon herladen",
     rebootModalTitle: "Wilt u opnieuw opstarten?",
     rebootModalDescription:

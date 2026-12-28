@@ -141,6 +141,19 @@ signal cannot be read. Each slot is read independently. The stored
 `power_on_time` is historical information. A powered slot can contain a
 module whose operating system has shut down.
 
+## BMC shutdown
+
+After shutting down each node from its own operating system, sign in as
+`turing` or `root` and choose **Settings → System → Shut down**. This sends
+`POST /api/bmc/shutdown` with no body. It leaves the node power settings
+unchanged. The daemon flushes pending settings and requests a SysV halt with
+`/sbin/shutdown -h now`. A busy transfer or firmware update returns HTTP 409.
+
+HTTP 202 means the shutdown request was accepted. The web session will
+disconnect before shutdown finishes. Watch the front panel status LED turn on
+and then off, or check the BMC serial console for the final halt message.
+Disconnect and reconnect the supply to restart the BMC.
+
 ## Switch link speeds
 
 `GET /api/bmc/switch` reports `linkSpeeds: true` when the daemon supports
