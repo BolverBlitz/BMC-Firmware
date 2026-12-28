@@ -4,6 +4,13 @@ Board is booted from the image that pins bmcd `f3b8f37` (crate `2.4.0`) and BMC-
 
 Stop on the first failure. Firmware Upgrade, Flash Node, Reset Network, and Reboot change the board. Run those last.
 
+## HTTP redirect
+
+From another machine, use the board's IPv4 address with the default firmware settings.
+Run `curl -i --max-time 5 "http://<bmc-ip>/info?check=1"` without following redirects.
+Expect HTTP 308 and `Location: https://<bmc-ip>/info?check=1` with no device data in the body.
+Open `http://<bmc-ip>/` in a browser and verify that the login page or dashboard loads over HTTPS.
+
 ## Versions
 
 1. Open the UI. The header shows **firmware version** and a hostname. It does not say daemon.
@@ -40,6 +47,16 @@ Stop on the first failure. Firmware Upgrade, Flash Node, Reset Network, and Rebo
 2. With a test node prepared for a power cycle, switch it off from another session. Within a polling interval (three seconds plus request time), the first tab should show it as off and disable **Restart**. Switch it back on and check the new reading. The confirmation toast only acknowledges the command.
 3. **Restart** that node and confirm the restart notice.
 4. **Edit** a node name, **Save**, and reload. The new name is still there. Restore the original name.
+
+## Scoped node access
+
+1. As an administrator, give a test account only **Power on/off** for Nodes 3 and 4. Leave all global permissions off.
+2. Sign in as that account in a separate browser profile. **Nodes** lists only 3 and 4. Restart is disabled. Flash, USB and Console are absent. Click **Edit** and verify that both node names are editable and both module types stay locked. Rename Node 4, save and reload. Check that the name persists and restore the original name.
+3. Check the authenticated responses in the browser network panel. The first two entries of `type=node_info` are null. Only `node3` and `node4` occur in the `type=power` and legacy `type=nodeinfo` results.
+4. Revoke Node 3 from the administrator session. Refresh the restricted session and check that only Node 4 remains. Revoke Node 4 and verify that opening `/nodes` returns the user to Info.
+5. Grant only **Terminal (read/write)** for Nodes 3 and 4. Check that the console offers only those slots and that power remains disabled.
+6. Connect to each console. Verify its output, click **Enable input** and press Enter at a login prompt. Check that only the selected node responds.
+7. Revoke the Node 3 terminal grant. Its session disconnects. After refreshing, only Node 4 is available and still accepts input.
 
 ## USB
 

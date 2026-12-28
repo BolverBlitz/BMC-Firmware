@@ -26,8 +26,10 @@ const translations = {
     node_firmware: "Nodefirmware",
     globalPermissions: "Algemene rechten",
     nodePermissions: "Rechten per node",
+    allNodesVisible:
+      "Dit account ziet alle vier de nodes. Schakel de algemene rechten voor firmware, voeding en terminal uit om de zichtbaarheid te beperken.",
     powerToggle: "Aan- en uitzetten",
-    terminalRead: "Terminal alleen lezen",
+    terminalAccess: "Terminal (lezen en schrijven)",
     nodePort: "Netwerkpoort",
     nodePermissionsHelp:
       "Algemene rechten gelden voor alle nodes. Schakel het betreffende recht uit om afzonderlijke nodes te kiezen. Poortrechten omvatten linksnelheid, QoS en VLAN’s als filtering actief is. Uplinks en algemene instellingen blijven vergrendeld.",

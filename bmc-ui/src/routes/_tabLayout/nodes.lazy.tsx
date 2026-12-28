@@ -1,4 +1,4 @@
-import { createLazyFileRoute } from "@tanstack/react-router";
+import { createLazyFileRoute, Navigate } from "@tanstack/react-router";
 import { Power, PowerOff } from "lucide-react";
 import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -18,11 +18,12 @@ import {
   usePowerTabData,
 } from "@/lib/api/get";
 import {
+  type NodePayload,
   usePowerNodeMutation,
   useResetNodeMutation,
   useSetNodeInfoMutation,
 } from "@/lib/api/set";
-import { usePermissions } from "@/lib/api/users";
+import { usePermissions, visibleNodes } from "@/lib/api/users";
 
 export const Route = createLazyFileRoute("/_tabLayout/nodes")({
   component: NodesTab,
@@ -227,7 +228,7 @@ const NodeRow = (
                 props.module_name ??
                 t("nodes.module", { moduleId: props.nodeId })
               }
-              disabled={!props.editMode}
+              disabled={!props.editMode || !permissions.admin}
               className="min-w-0"
             />
           </div>
@@ -294,48 +295,62 @@ const NodeRow = (
 
 function NodesTab() {
   const permissions = usePermissions();
+  if (permissions.pending) return null;
+  const allowed = visibleNodes(permissions);
+  return allowed.length ? (
+    <NodesContent
+      key={allowed.join() + permissions.admin}
+      allowed={allowed}
+      permissions={permissions}
+    />
+  ) : (
+    <Navigate to="/info" replace />
+  );
+}
+
+function NodesContent({
+  allowed,
+  permissions,
+}: {
+  allowed: number[];
+  permissions: ReturnType<typeof usePermissions>;
+}) {
   const { t } = useTranslation();
   const { toast } = useToast();
   const formRef = useRef<HTMLFormElement>(null);
   const [editMode, setEditMode] = useState(false);
-  const { data } = useNodesTabData();
+  const { data } = useNodesTabData(allowed);
   const power = usePowerTabData();
   const { mutate, isPending } = useSetNodeInfoMutation();
 
   const handleSubmit = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    const form = e.target as HTMLFormElement;
-
-    const nodeInfo = {
-      Node1: {
-        name: (form.elements.namedItem("node-1-name") as HTMLInputElement)
-          .value,
-        module_name: (
-          form.elements.namedItem("node-1-module-name") as HTMLInputElement
-        ).value,
-      },
-      Node2: {
-        name: (form.elements.namedItem("node-2-name") as HTMLInputElement)
-          .value,
-        module_name: (
-          form.elements.namedItem("node-2-module-name") as HTMLInputElement
-        ).value,
-      },
-      Node3: {
-        name: (form.elements.namedItem("node-3-name") as HTMLInputElement)
-          .value,
-        module_name: (
-          form.elements.namedItem("node-3-module-name") as HTMLInputElement
-        ).value,
-      },
-      Node4: {
-        name: (form.elements.namedItem("node-4-name") as HTMLInputElement)
-          .value,
-        module_name: (
-          form.elements.namedItem("node-4-module-name") as HTMLInputElement
-        ).value,
-      },
+    if (!editMode || isPending) return;
+    const fields = e.currentTarget.elements;
+    const changedText = (key: string) => {
+      const field = fields.namedItem(key);
+      return field instanceof HTMLInputElement &&
+        field.value !== field.defaultValue
+        ? field.value
+        : undefined;
     };
+    const nodeInfo: Record<string, NodePayload> = {};
+    for (const i of allowed) {
+      if (!data[i]) continue;
+      const name = changedText(`node-${i + 1}-name`);
+      const moduleName = permissions.admin
+        ? changedText(`node-${i + 1}-module-name`)
+        : undefined;
+      if (name === undefined && moduleName === undefined) continue;
+      nodeInfo[`Node${i + 1}`] = {
+        ...(name !== undefined && { name }),
+        ...(moduleName !== undefined && { module_name: moduleName }),
+      };
+    }
+    if (!Object.keys(nodeInfo).length) {
+      setEditMode(false);
+      return;
+    }
 
     mutate(nodeInfo, {
       onSuccess: () => {
@@ -362,16 +377,21 @@ function NodesTab() {
         ref={formRef}
         aria-label={t("nodes.header")}
       >
-        {data.map((node, index) => (
-          <NodeRow
-            key={index}
-            {...node}
-            powerOn={power.isSuccess ? (power.data[index] ?? null) : null}
-            permissions={permissions}
-            nodeId={index + 1}
-            editMode={editMode}
-          />
-        ))}
+        {allowed.map((index) => {
+          const node = data[index];
+          return (
+            node && (
+              <NodeRow
+                key={index}
+                {...node}
+                powerOn={power.isSuccess ? (power.data[index] ?? null) : null}
+                permissions={permissions}
+                nodeId={index + 1}
+                editMode={editMode}
+              />
+            )
+          );
+        })}
         <div className="mt-6 flex justify-end gap-4">
           <Button
             type="button"

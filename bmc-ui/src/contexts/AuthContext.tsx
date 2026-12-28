@@ -10,19 +10,18 @@ export interface AuthContext {
 export const AuthContext = createContext<AuthContext | null>(null);
 
 function getStoredToken() {
-  return localStorage.getItem("token") ?? sessionStorage.getItem("token");
+  return sessionStorage.getItem("token") ?? localStorage.getItem("token");
 }
 
 function setStoredToken(token: string | null, rememberMe: boolean) {
+  localStorage.removeItem("token");
+  sessionStorage.removeItem("token");
   if (token) {
     if (rememberMe) {
       localStorage.setItem("token", token);
     } else {
       sessionStorage.setItem("token", token);
     }
-  } else {
-    localStorage.removeItem("token");
-    sessionStorage.removeItem("token");
   }
 }
 

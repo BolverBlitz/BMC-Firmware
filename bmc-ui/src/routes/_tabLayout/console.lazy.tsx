@@ -17,25 +17,15 @@ function SerialConsole() {
   if (permissions.pending) return null;
   const allowed = terminalNodes(permissions);
   return allowed.length ? (
-    <SerialConsoleContent
-      key={allowed.join() + permissions.node_terminal}
-      allowed={allowed}
-      writable={permissions.node_terminal}
-    />
+    <SerialConsoleContent key={allowed.join()} allowed={allowed} />
   ) : (
     <Navigate to="/info" replace />
   );
 }
 
-function SerialConsoleContent({
-  allowed,
-  writable,
-}: {
-  allowed: number[];
-  writable: boolean;
-}) {
+function SerialConsoleContent({ allowed }: { allowed: number[] }) {
   const { t } = useTranslation();
-  const { data: nodes } = useNodesTabData();
+  const { data: nodes } = useNodesTabData(allowed);
   const [node, select] = useState(allowed[0]);
   const [big, expand] = useState(false);
   const [statuses, setStatuses] = useState<Status[]>([
@@ -102,7 +92,6 @@ function SerialConsoleContent({
           visible={node === i}
           baud={nodes[i]?.uart_baud ?? "115200"}
           status={statuses[i]}
-          readOnly={!writable}
           changeStatus={changeStatus}
           big={big}
           expand={expand}

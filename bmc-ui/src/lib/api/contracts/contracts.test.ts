@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { cpuUsage } from "@/lib/api/get";
 import { switchTrialBody } from "@/lib/api/hardware";
-import { canConfigurePort, terminalNodes } from "@/lib/api/users";
+import { canConfigurePort, terminalNodes, visibleNodes } from "@/lib/api/users";
 import { resolveFlashOutcome } from "@/lib/flash-status";
 import { parseNodeNumber } from "@/lib/node-id";
 
@@ -15,7 +15,9 @@ import {
   powerFixture,
   resetSpeedsFixture,
   resourceFixture,
+  scopedNodeSlots,
   scopedPermissionsFixture,
+  scopedPower,
   switchFixture,
   temperatureFixture,
   usbFixture,
@@ -82,12 +84,27 @@ describe("bmcd response contracts", () => {
 
   it("limits console and switch access to delegated nodes", () => {
     const rights = scopedPermissionsFixture;
+    expect(visibleNodes(rights)).toEqual([0, 1]);
+    expect(visibleNodes({ ...rights, nodes: [], network: true })).toEqual([]);
+    expect(visibleNodes({ ...rights, node_firmware: true })).toEqual([
+      0, 1, 2, 3,
+    ]);
     expect(terminalNodes(rights)).toEqual([1]);
     expect(
       [0, 1, 2, 3, 4, 5].filter((i) => canConfigurePort(rights, i))
     ).toEqual([2]);
     expect(terminalNodes(currentPermissionsFixture)).toEqual([0, 1, 2, 3]);
     expect(canConfigurePort(currentPermissionsFixture, 5)).toBe(true);
+  });
+
+  it("preserves physical slots in filtered node and power responses", () => {
+    expect(scopedNodeSlots.map((node) => node?.name ?? null)).toEqual([
+      null,
+      null,
+      "Third",
+      "Fourth",
+    ]);
+    expect(Object.keys(scopedPower)).toEqual(["node3", "node4"]);
   });
 
   it("uses the same four rights for the session and both account formats", () => {

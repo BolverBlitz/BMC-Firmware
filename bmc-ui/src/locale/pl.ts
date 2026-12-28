@@ -26,8 +26,10 @@ const translations = {
     node_firmware: "Firmware węzła",
     globalPermissions: "Uprawnienia globalne",
     nodePermissions: "Uprawnienia dla węzłów",
+    allNodesVisible:
+      "To konto widzi wszystkie cztery węzły. Aby ograniczyć widoczność, wyłącz globalne uprawnienia do firmware, zasilania i terminala.",
     powerToggle: "Włączanie i wyłączanie",
-    terminalRead: "Terminal tylko do odczytu",
+    terminalAccess: "Terminal (odczyt i zapis)",
     nodePort: "Port sieciowy",
     nodePermissionsHelp:
       "Uprawnienia globalne dotyczą wszystkich węzłów. Odznacz dane uprawnienie globalne, aby wybrać węzły. Dostęp do portu obejmuje prędkość łącza, QoS i sieci VLAN przy aktywnym filtrowaniu. Łącza nadrzędne i ustawienia globalne pozostają zablokowane.",

@@ -14,8 +14,8 @@
 //! Routes for legacy API present in versions <= 2.0.0 of the firmware.
 use crate::api::into_legacy_response::LegacyResponse;
 use crate::api::into_legacy_response::{LegacyResult, Null};
-use crate::app::bmc_application::NodeInfo;
 use crate::app::bmc_application::{BmcApplication, UsbConfig};
+use crate::app::bmc_application::{NodeInfo, NodeInfos};
 use crate::app::bmc_info::{
     cpu_temperature_millicelsius, get_fs_stat, get_ipv4_address, get_mac_address,
     get_net_interfaces, get_storage_info, resources, uboot_release,
@@ -65,13 +65,13 @@ fn denied(error: actix_web::Error) -> LegacyResponse {
 fn permit_legacy(request: &HttpRequest, ty: &str, is_set: bool) -> LegacyResult<()> {
     match (ty, is_set) {
         // Check individual targets in the handlers, after parsing the UART or power mask.
-        ("uart", true) => users::require(request, |r| r.node_terminal),
         ("reset" | "reboot", true) => users::require(request, |r| r.node_power),
-        ("usb" | "usb_node1" | "usb_boot" | "clear_usb_boot" | "node_to_msd" | "flash", true) => {
+        ("usb" | "usb_node1" | "flash", _)
+        | ("usb_boot" | "clear_usb_boot" | "node_to_msd", true) => {
             users::require(request, |r| r.node_firmware)
         }
         ("network", true) => users::require(request, |r| r.network),
-        ("firmware", true) => require_admin(request, true),
+        ("firmware", _) | ("reload" | "cooling" | "sdcard", true) => require_admin(request, true),
         _ => Ok(()),
     }
     .map_err(denied)
@@ -157,10 +157,6 @@ pub fn config(cfg: &mut web::ServiceConfig) {
     .service(backup_handler);
 }
 
-pub fn info_config(cfg: &mut web::ServiceConfig) {
-    cfg.service(info_handler);
-}
-
 fn flash_status_guard(context: &GuardContext<'_>) -> bool {
     let Some(query) = context.head().uri.query() else {
         return false;
@@ -235,11 +231,6 @@ async fn backup_handler(request: HttpRequest) -> actix_web::Result<HttpResponse>
         .streaming(ReaderStream::new(encoder)))
 }
 
-#[get("/info")]
-async fn info_handler() -> impl Responder {
-    get_system_information().await.into()
-}
-
 async fn api_entry(
     request: HttpRequest,
     bmc: web::Data<BmcApplication>,
@@ -265,12 +256,13 @@ async fn api_entry(
         ("clear_usb_boot", true) => clear_usb_boot(bmc).into(),
         ("network", true) => reset_network(bmc).await.into(),
         ("nodeinfo", true) => set_node_info().into(),
-        ("nodeinfo", false) => get_node_info(bmc).await.into(),
-        ("node_info", false) => get_node_aux_info(bmc).await.into(),
+        ("nodeinfo" | "node_info", false) => {
+            get_node_info(&request, bmc, ty == "nodeinfo").await.into()
+        }
         ("node_to_msd", true) => set_node_to_msd(bmc, query).await.into(),
         ("other", false) => get_system_information().await.into(),
         ("power", true) => set_node_power(&request, bmc, query).await,
-        ("power", false) => get_node_power(bmc).await.into(),
+        ("power", false) => get_node_power(&request, bmc).await.into(),
         ("reboot", true) => reboot(bmc, query).await.into(),
         ("reload", true) => reload_self().into(),
         ("reset", true) => reset_node(bmc, query).await.into(),
@@ -279,7 +271,9 @@ async fn api_entry(
         ("uart", false) => legacy_serial_get_handler(&request, serial, query)
             .await
             .into(),
-        ("uart", true) => legacy_serial_set_handler(serial, query).await.into(),
+        ("uart", true) => legacy_serial_set_handler(&request, serial, query)
+            .await
+            .into(),
         ("usb", true) => set_usb_mode(bmc, query).await.into(),
         ("usb", false) => get_usb_mode(bmc).await.into(),
         ("usb_node1", true) => set_node1_usb_mode(bmc, query).await.into(),
@@ -454,20 +448,51 @@ fn set_node_info() -> impl Into<LegacyResponse> {
     LegacyResponse::not_implemented("Method type `set` on parameter `nodeinfo` is deprecated")
 }
 
-async fn get_node_info(bmc: &BmcApplication) -> impl Into<LegacyResponse> {
-    match bmc.get_node_infos().await {
-        Ok(infos) => json! {
-           [{
-                "node1": infos[0],
-                "node2": infos[1],
-                "node3": infos[2],
-                "node4": infos[3],
-           }]
+const NODES: [NodeId; 4] = [NodeId::Node1, NodeId::Node2, NodeId::Node3, NodeId::Node4];
+
+fn node_info_body(infos: &NodeInfos, rights: users::Rights, keyed: bool) -> serde_json::Value {
+    if keyed {
+        let mut visible = json!({});
+        for node in NODES.into_iter().filter(|&node| rights.can_view_node(node)) {
+            visible[node.api_name()] = json!(infos[node as usize]);
         }
-        .into(),
-        Err(e) => LegacyResponse::from(e),
+        json!([visible])
+    } else {
+        // The array index is the hardware slot. Never compact a partial grant.
+        json!(NODES.map(|node| rights.can_view_node(node).then_some(&infos[node as usize])))
     }
 }
+
+async fn get_node_info(
+    request: &HttpRequest,
+    bmc: &BmcApplication,
+    keyed: bool,
+) -> LegacyResult<serde_json::Value> {
+    let rights = users::rights(request).map_err(denied)?;
+    Ok(node_info_body(&bmc.get_node_infos().await?, rights, keyed))
+}
+
+fn permit_node_updates(
+    request: &HttpRequest,
+    updates: &HashMap<NodeId, NodeInfo>,
+) -> LegacyResult<()> {
+    // Check the whole batch before touching the UART or the persistent store.
+    if require_admin(request, true).is_ok() {
+        return Ok(());
+    }
+    users::require(request, |rights| {
+        !updates.is_empty()
+            && updates.iter().all(|(&node, info)| {
+                rights.can_view_node(node)
+                    && info.module_name.is_none()
+                    && info.power_on_time.is_none()
+                    && (info.name.is_some() || info.uart_baud.is_some())
+                    && (info.uart_baud.is_none() || rights.node_terminal)
+            })
+    })
+    .map_err(denied)
+}
+
 async fn set_node_aux_info(
     request: HttpRequest,
     bmc: web::Data<BmcApplication>,
@@ -475,9 +500,7 @@ async fn set_node_aux_info(
     payload: web::Json<HashMap<NodeId, NodeInfo>>,
 ) -> impl Responder {
     let updates = payload.into_inner();
-    if updates.values().any(|info| info.uart_baud.is_some()) {
-        users::require(&request, |r| r.node_terminal).map_err(denied)?;
-    }
+    permit_node_updates(&request, &updates)?;
     for (node, info) in &updates {
         if let Some(baud) = info.uart_baud {
             serial.set_baud_rate(*node, baud).await?;
@@ -485,11 +508,6 @@ async fn set_node_aux_info(
     }
     bmc.set_node_info(updates).await?;
     Ok::<Null, LegacyResponse>(Null)
-}
-
-async fn get_node_aux_info(bmc: &BmcApplication) -> LegacyResult<serde_json::Value> {
-    let infos = bmc.get_node_infos().await?;
-    Ok(serde_json::to_value(infos)?)
 }
 
 async fn set_node_to_msd(bmc: &BmcApplication, query: Query) -> LegacyResult<()> {
@@ -612,24 +630,23 @@ async fn set_node_power(
         .into()
 }
 
-fn node_power_body(node1: &str, node2: &str, node3: &str, node4: &str) -> serde_json::Value {
-    json!(
-     [{
-        "node1": node1,
-        "node2": node2,
-        "node3": node3,
-        "node4": node4,
-    }]
-    )
+async fn get_node_power(
+    request: &HttpRequest,
+    bmc: &BmcApplication,
+) -> LegacyResult<serde_json::Value> {
+    let rights = users::rights(request).map_err(denied)?;
+    Ok(node_power_body(rights, |node| bmc.get_node_power(node)).await)
 }
 
-async fn get_node_power(bmc: &BmcApplication) -> impl Into<LegacyResponse> {
-    node_power_body(
-        power_status(bmc.get_node_power(NodeId::Node1).await),
-        power_status(bmc.get_node_power(NodeId::Node2).await),
-        power_status(bmc.get_node_power(NodeId::Node3).await),
-        power_status(bmc.get_node_power(NodeId::Node4).await),
-    )
+async fn node_power_body<F: std::future::Future<Output = anyhow::Result<bool>>>(
+    rights: users::Rights,
+    read: impl Fn(NodeId) -> F,
+) -> serde_json::Value {
+    let mut states = json!({});
+    for node in NODES.into_iter().filter(|&node| rights.can_view_node(node)) {
+        states[node.api_name()] = json!(power_status(read(node).await));
+    }
+    json!([states])
 }
 
 fn power_status(reading: anyhow::Result<bool>) -> &'static str {
@@ -769,15 +786,26 @@ async fn get_cooling_info() -> LegacyResult<serde_json::Value> {
     Ok(json!(info))
 }
 
-async fn handle_flash_status(flash: web::Data<StreamingDataService>) -> HttpResponse {
-    let status = flash.status().await;
+async fn handle_flash_status(
+    request: HttpRequest,
+    query: web::Query<TransferQuery>,
+    flash: web::Data<StreamingDataService>,
+) -> LegacyResult<HttpResponse> {
+    let ty = match query.ty.as_deref() {
+        Some(ty @ ("flash" | "firmware")) => ty,
+        _ => return Err(LegacyResponse::bad_request("Invalid transfer type")),
+    };
+    permit_legacy(&request, ty, false)?;
+    let actor = transfer_actor(&request)?;
+    let status = flash.status(actor.as_deref()).await?;
     let code = StreamingDataService::flash_status_code(&status);
-    match serde_json::to_string(status.deref()) {
+    Ok(match serde_json::to_string(status.deref()) {
         Ok(body) => HttpResponse::build(code)
+            .insert_header((header::CACHE_CONTROL, "no-store"))
             .content_type("application/json")
             .body(body),
         Err(e) => HttpResponse::InternalServerError().body(e.to_string()),
-    }
+    })
 }
 
 async fn handle_transfer_request(
@@ -908,7 +936,9 @@ async fn handle_file_upload(
             let _ = ss.cancel_transfer(*handle, actor.as_deref()).await;
             Err(LegacyResponse::bad_request(reason))
         }
-        Err(UploadError::WorkerStopped) => Err(return_transfer_error(ss).await.into()),
+        Err(UploadError::WorkerStopped) => {
+            Err(return_transfer_error(ss, actor.as_deref()).await.into())
+        }
     }
 }
 
@@ -960,8 +990,11 @@ async fn forward_upload(
 
 /// When the channel gets dropped, give the worker some time to shutdown so that the
 /// actual error message can be bubbled up.
-async fn return_transfer_error(ss: web::Data<StreamingDataService>) -> impl Into<LegacyResponse> {
-    let msg = ss.try_get_error(Duration::from_secs(5)).await;
+async fn return_transfer_error(
+    ss: web::Data<StreamingDataService>,
+    actor: Option<&str>,
+) -> impl Into<LegacyResponse> {
+    let msg = ss.try_get_error(Duration::from_secs(5), actor).await;
     (
         StatusCode::INTERNAL_SERVER_ERROR,
         msg.unwrap_or("transfer canceled".to_string()),
@@ -1090,6 +1123,10 @@ mod test {
         let app = test::init_service(App::new().route("/", web::get().to(denied_transfer))).await;
         let response = test::call_service(&app, test::TestRequest::get().to_request()).await;
         assert_eq!(response.status(), StatusCode::FORBIDDEN);
+        assert_eq!(
+            response.headers().get(header::CACHE_CONTROL).unwrap(),
+            "no-store"
+        );
         let body: serde_json::Value = test::read_body_json(response).await;
         assert_eq!(body["response"][0]["result"], "Permission required");
     }
@@ -1130,10 +1167,7 @@ mod test {
             ] {
                 assert_eq!(permit_legacy(&request, ty, true).is_ok(), r.node_firmware);
             }
-            assert_eq!(
-                permit_legacy(&request, "uart", true).is_ok(),
-                r.node_terminal
-            );
+            assert_eq!(r.can_use_terminal(NodeId::Node1), r.node_terminal);
             assert!(permit_legacy(&request, "power", false).is_ok());
             assert!(permit_legacy(&request, "network", false).is_ok());
             assert_eq!(permit_legacy(&request, "network", true).is_ok(), r.network);
@@ -1160,7 +1194,7 @@ mod test {
         for query in ["node1=1", "node3=0&node2=1", "node2=2", ""] {
             assert!(change(query).is_err());
         }
-        for ty in ["uart", "reboot", "reset", "network", "flash"] {
+        for ty in ["reboot", "reset", "network", "flash"] {
             assert!(permit_legacy(&request, ty, true).is_err());
         }
     }
@@ -1238,14 +1272,20 @@ mod test {
         assert_eq!(body[0]["bus_type"], "Single bus");
     }
 
-    #[test]
-    fn node_power_uses_node1_to_node4_keys() {
-        let body = node_power_body(
-            power_status(Ok(true)),
-            power_status(Ok(false)),
-            power_status(Err(anyhow::anyhow!("GPIO unavailable"))),
-            power_status(Ok(false)),
-        );
+    #[actix_web::test]
+    async fn node_power_uses_node1_to_node4_keys() {
+        let rights = users::Rights {
+            node_power: true,
+            ..Default::default()
+        };
+        let body = node_power_body(rights, |node| async move {
+            match node {
+                NodeId::Node1 => Ok(true),
+                NodeId::Node3 => anyhow::bail!("GPIO unavailable"),
+                _ => Ok(false),
+            }
+        })
+        .await;
 
         assert_eq!(
             body,
@@ -1256,6 +1296,98 @@ mod test {
                 "node4": "0",
             }])
         );
+    }
+
+    #[actix_web::test]
+    async fn node_reads_keep_only_granted_slots_and_preserve_numbering() {
+        let infos = NODES.map(|node| NodeInfo {
+            name: Some(node.to_string()),
+            module_name: Some(format!("module-{node}")),
+            power_on_time: Some(123),
+            uart_baud: Some(115200),
+        });
+        let mut rights = users::Rights::default();
+        rights.nodes[0].network = true;
+        assert_eq!(
+            node_info_body(&infos, rights, false),
+            json!([null, null, null, null])
+        );
+        assert_eq!(node_info_body(&infos, rights, true), json!([{}]));
+        rights.nodes[2].power = true;
+        rights.nodes[3].terminal_read = true;
+        assert_eq!(
+            node_info_body(&infos, rights, false),
+            json!([null, null, infos[2], infos[3]])
+        );
+        assert_eq!(
+            node_info_body(&infos, rights, true),
+            json!([{"node3": infos[2], "node4": infos[3]}])
+        );
+        let states = node_power_body(rights, |node| async move {
+            assert!(matches!(node, NodeId::Node3 | NodeId::Node4));
+            Ok(node == NodeId::Node3)
+        })
+        .await;
+        assert_eq!(states, json!([{"node3":"1","node4":"0"}]));
+        rights.node_firmware = true;
+        assert_eq!(node_info_body(&infos, rights, false), json!(infos));
+    }
+
+    #[test]
+    fn scoped_accounts_can_rename_only_their_nodes_and_cannot_change_modules() {
+        let mut rights = users::Rights::default();
+        rights.nodes[2].power = true;
+        rights.nodes[3].power = true;
+        let (accounts, update) = users::UserAccounts::for_test("ops", rights);
+        let req = actix_web::test::TestRequest::default()
+            .app_data(accounts)
+            .to_http_request();
+        req.extensions_mut()
+            .insert(ApiPrincipal::User("ops".into()));
+        for ty in ["usb", "usb_node1", "flash", "firmware"] {
+            assert!(permit_legacy(&req, ty, false).is_err());
+        }
+        for ty in ["reload", "cooling", "reset", "reboot", "flash"] {
+            assert!(permit_legacy(&req, ty, true).is_err());
+        }
+        let baud = serde_json::from_value(json!({"Node3":{"uart_baud":9600}})).unwrap();
+        let names =
+            serde_json::from_value(json!({"Node3":{"name":"third"},"Node4":{"name":"fourth"}}))
+                .unwrap();
+        let foreign =
+            serde_json::from_value(json!({"Node1":{"name":"changed"},"Node3":{"name":"third"}}))
+                .unwrap();
+        let module =
+            serde_json::from_value(json!({"Node4":{"name":"fourth","module_name":"changed"}}))
+                .unwrap();
+        let mixed = serde_json::from_value(
+            json!({"Node3":{"uart_baud":9600},"Node4":{"module_name":"changed"}}),
+        )
+        .unwrap();
+        assert!(permit_node_updates(&req, &names).is_ok());
+        for batch in [&baud, &foreign, &module, &mixed] {
+            assert!(matches!(
+                permit_node_updates(&req, batch),
+                Err(LegacyResponse::Error(StatusCode::FORBIDDEN, _))
+            ));
+        }
+        rights.nodes[2].power = false;
+        rights.nodes[2].network = true;
+        update(rights);
+        assert!(permit_node_updates(&req, &names).is_err());
+        rights.nodes[2].terminal_read = true;
+        update(rights);
+        assert!(permit_node_updates(&req, &names).is_ok());
+        assert!(permit_node_updates(&req, &baud).is_err());
+        rights.node_terminal = true;
+        update(rights);
+        assert!(permit_node_updates(&req, &baud).is_ok());
+        assert!(permit_node_updates(&req, &mixed).is_err());
+        assert!(permit_node_updates(&req, &module).is_err());
+        req.extensions_mut()
+            .insert(ApiPrincipal::User("turing".into()));
+        assert!(permit_node_updates(&req, &mixed).is_ok());
+        assert!(permit_node_updates(&req, &module).is_ok());
     }
 
     #[actix_web::test]

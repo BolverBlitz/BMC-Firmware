@@ -13,9 +13,8 @@ export interface USBTabResponse {
 }
 
 const powerKeys = ["node1", "node2", "node3", "node4"] as const;
-export type PowerTabResponse = Record<
-  (typeof powerKeys)[number],
-  "0" | "1" | "Unknown"
+export type PowerTabResponse = Partial<
+  Record<(typeof powerKeys)[number], "0" | "1" | "Unknown">
 >;
 
 export interface AboutTabResponse {
@@ -120,6 +119,9 @@ export interface NodeInfoResponse {
   uart_baud: string | null;
 }
 
+/** Unassigned slots are null so that the array index remains the physical slot. */
+export type NodeSlots = (NodeInfoResponse | null)[];
+
 export function useUSBTabData() {
   const api = useAxiosWithAuth();
 
@@ -199,13 +201,14 @@ export function useInfoTabData() {
   });
 }
 
-export function useNodesTabData() {
+export function useNodesTabData(visible: readonly number[]) {
   const api = useAxiosWithAuth();
 
   return useSuspenseQuery({
-    queryKey: ["nodesTabData"],
+    queryKey: ["nodesTabData", visible],
+    gcTime: 0,
     queryFn: async () => {
-      const response = await api.get<APIResponse<NodeInfoResponse[]>>("/bmc", {
+      const response = await api.get<APIResponse<NodeSlots>>("/bmc", {
         params: {
           opt: "get",
           type: "node_info",

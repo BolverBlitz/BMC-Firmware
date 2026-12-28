@@ -752,10 +752,16 @@ test("per-node permissions round-trip and restrict power and console access", as
   await dialog.getByLabel("New password").fill("scoped password");
   const labels = [
     "Node 1 · Power on/off",
-    "Node 2 · Read-only terminal",
+    "Node 2 · Terminal (read/write)",
     "Node 3 · Network port",
   ];
   for (const label of labels) await dialog.getByLabel(label).check();
+  const allNodes = dialog.getByText(/This account can see all four nodes/);
+  await expect(allNodes).toHaveCount(0);
+  await dialog.getByLabel("Node Firmware", { exact: true }).check();
+  await expect(allNodes).toBeVisible();
+  await dialog.getByLabel("Node Firmware", { exact: true }).uncheck();
+  await expect(allNodes).toHaveCount(0);
   const created = page.waitForRequest(
     (req) => req.method() === "POST" && req.url().endsWith("/bmc/users")
   );
@@ -774,7 +780,7 @@ test("per-node permissions round-trip and restrict power and console access", as
   const row = page.getByRole("listitem").filter({ hasText: "scoped" });
   await expect(row).toBeVisible();
   await expect(row).not.toContainText(
-    /Power on\/off|Read-only terminal|Network port/
+    /Power on\/off|Terminal \(read\/write\)|Network port/
   );
   await row.getByRole("button", { name: "Permissions" }).click();
   for (const label of labels)
@@ -801,10 +807,146 @@ test("per-node permissions round-trip and restrict power and console access", as
   await expect(
     page.getByRole("button", { name: "Node 1", exact: true })
   ).toHaveCount(0);
-  await expect(page.getByText("Read-only terminal")).toBeVisible();
   await expect(
-    page.locator("button[aria-pressed]").filter({ hasText: /input/i })
-  ).toHaveCount(0);
+    page.getByRole("button", { name: "Enable input" })
+  ).toBeDisabled();
+});
+
+test("scoped consoles read and write only on Nodes 3 and 4", async ({
+  page,
+}) => {
+  const rights = {
+    admin: false,
+    node_power: false,
+    node_firmware: false,
+    node_terminal: false,
+    network: false,
+    nodes: [false, false, true, true].map((terminal_read) => ({
+      power: false,
+      terminal_read,
+      network: false,
+    })),
+  };
+  await page.route("**/api/bmc/permissions", (route) =>
+    route.fulfill({ json: rights })
+  );
+  const sent = ["", "", "", ""];
+  await page.routeWebSocket("**/api/bmc/serial/ws?*", (ws) => {
+    const node = Number(new URL(ws.url()).searchParams.get("node"));
+    ws.onMessage((data) => {
+      sent[node] += data.toString();
+    });
+    ws.send(Buffer.from(`Ready on Node ${node + 1}\r\n`));
+  });
+  const button = (name: string) =>
+    page.getByRole("button", { name, exact: true });
+  await page.goto("/console");
+  await expect(button("Node 3")).toBeVisible();
+  await expect(button("Node 1")).toHaveCount(0);
+  await expect(button("Node 2")).toHaveCount(0);
+  for (const id of [3, 4]) {
+    await button(`Node ${id}`).click();
+    await button("Connect").click();
+    await expect(page.locator(".xterm-rows:visible")).toContainText(
+      `Ready on Node ${id}`
+    );
+    await expect(button("Enter")).toBeDisabled();
+    await button("Enable input").click();
+    await page.keyboard.type(`test${id}`);
+    await button("Enter").click();
+  }
+  await expect.poll(() => sent).toEqual(["", "", "test3\r", "test4\r"]);
+});
+
+test("admin edits retain the original node keys", async ({ page }) => {
+  await page.route("**/api/bmc?opt=set&type=node_info", (route) =>
+    route.fulfill({ status: 204 })
+  );
+  await page.goto("/nodes");
+  await page.getByRole("button", { name: "Edit", exact: true }).click();
+  await page.locator("[name='node-3-name']").fill("Third");
+  await page.locator("[name='node-4-module-name']").fill("Fourth module");
+  const saved = page.waitForRequest("**/api/bmc?opt=set&type=node_info");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  expect((await saved).postDataJSON()).toEqual({
+    Node3: { name: "Third" },
+    Node4: { module_name: "Fourth module" },
+  });
+});
+
+test("only slots 3 and 4 are visible and controls keep their hardware IDs", async ({
+  page,
+}) => {
+  const rights = {
+    admin: false,
+    node_power: false,
+    node_firmware: false,
+    node_terminal: false,
+    network: false,
+    nodes: [false, false, true, true].map((power) => ({
+      power,
+      terminal_read: false,
+      network: false,
+    })),
+  };
+  await page.route("**/api/bmc/permissions", (route) =>
+    route.fulfill({ json: rights })
+  );
+  // Even an older daemon sending all four slots must not expose the first two.
+  await page.goto("/nodes");
+  await expect(page.locator("input[name$='-module-name']")).toHaveCount(2);
+  for (const id of [1, 2]) {
+    await expect(page.locator(`[name^='node-${id}-']`)).toHaveCount(0);
+  }
+  await expect(page.getByRole("button", { name: /Flash Node/ })).toHaveCount(0);
+  await page.route("**/api/bmc?opt=set&type=node_info", (route) =>
+    route.fulfill({ status: 204 })
+  );
+  await page.getByRole("button", { name: "Edit", exact: true }).click();
+  for (const id of [3, 4]) {
+    await expect(page.locator(`[name='node-${id}-name']`)).toBeEnabled();
+    await expect(
+      page.locator(`[name='node-${id}-module-name']`)
+    ).toBeDisabled();
+  }
+  await page.locator("[name='node-4-name']").fill("Build server");
+  const saved = page.waitForRequest("**/api/bmc?opt=set&type=node_info");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  expect((await saved).postDataJSON()).toEqual({
+    Node4: { name: "Build server" },
+  });
+  await expect(
+    page.getByRole("button", { name: "Restart" }).first()
+  ).toBeDisabled();
+  await page.route("**/api/bmc?opt=get&type=node_info", (route) =>
+    route.fulfill({
+      json: {
+        response: [
+          { result: [null, null, { name: "Third" }, { name: "Fourth" }] },
+        ],
+      },
+    })
+  );
+  await page.route("**/api/bmc?opt=get&type=power", (route) =>
+    route.fulfill({
+      json: { response: [{ result: [{ node3: "1", node4: "0" }] }] },
+    })
+  );
+  await page.reload();
+  await expect(page.locator("[name='node-3-name']")).toHaveValue("Third");
+  await expect(page.locator("[name='node-4-name']")).toHaveValue("Fourth");
+  await expect(page.getByLabel("Toggle node 3 power")).toBeChecked();
+  await page.getByLabel("Toggle node 4 power").click();
+  const command = page.waitForRequest("**/api/bmc?opt=set&type=power&*");
+  await page.getByRole("button", { name: "Continue" }).click();
+  expect(new URL((await command).url()).search).toBe(
+    "?opt=set&type=power&node4=1"
+  );
+  rights.nodes[2].power = false;
+  await expect(page.locator("[name='node-3-name']")).toHaveCount(0, {
+    timeout: 20000,
+  });
+  await expect(page.locator("[name='node-4-name']")).toHaveValue("Fourth");
 });
 
 test("node actions, USB, console and network reset respect the signed-in account", async ({
@@ -838,10 +980,12 @@ test("node actions, USB, console and network reset respect the signed-in account
   await page.goto("/nodes");
   const power = page.getByLabel("Toggle node 1 power");
   const flash = page.getByRole("button", { name: "Flash Node 1" });
-  await expect(power).toBeDisabled();
+  await expect(page).toHaveURL(/\/info$/);
+  await expect(page.locator("nav a[href='/nodes']")).toHaveCount(0);
+  await expect(power).toHaveCount(0);
   await expect(flash).toHaveCount(0);
   rights.node_power = true;
-  await page.reload();
+  await page.goto("/nodes");
   await expect(power).toBeEnabled();
   await expect(flash).toHaveCount(0);
   rights.node_firmware = true;

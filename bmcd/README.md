@@ -52,17 +52,18 @@ update preserves existing rights. Supplying it replaces the entire grant.
 
 - `node_firmware` allows module flashing and USB routing, boot and mass storage.
   Flashing can power-cycle the target. BMC upgrades and backups require an
-  administrator. Non-admins can upload or cancel only their own module transfer.
+  administrator. Non-admins can view status, upload or cancel only for their own
+  module transfer. Reading the USB configuration also requires `node_firmware`.
 - `node_power` allows power changes, resets and BMC reboot, which can interrupt
   node power.
 - `node_terminal` allows serial WebSockets, UART reads and writes, serial status
-  and baud changes. Revocation disconnects existing console sessions.
+  and baud changes on all nodes.
 - `network` allows network reset and changes to link speeds, VLANs, bonding and QoS. Switch
   status, counters, MAC addresses and QoS settings remain readable.
 
 The four entries of `nodes` correspond to Node 1 through Node 4 in order.
-For example, the following account can switch Node 1 on and off, read Node 2's
-serial output and configure Node 3's network port.
+For example, the following account can switch Node 1 on and off, read and
+write to Node 2's serial console and configure Node 3's network port.
 
 ```json
 {
@@ -77,10 +78,29 @@ serial output and configure Node 3's network port.
 ```
 
 Global rights take precedence. An absent array grants no additional access.
+The Nodes page and API show a slot if the account can control its power,
+use its terminal or flash it. A switch port grant alone only applies to the
+switch. Global firmware, power or terminal access makes all four slots visible.
+For power access to only Nodes 3 and 4, clear all three global node rights and
+select only those two power checkboxes.
+
+The `node_info` array keeps four positions with `null` for hidden slots.
+The keyed `nodeinfo` and `power` results omit hidden keys. Users may rename
+any node visible to them. Only administrators may change the module type
+(`module_name`), change manual cooling or reload the daemon.
+Accounts with global terminal access may submit baud-only updates.
+
 Node power excludes reset and BMC reboot. A multi-node request must be allowed
-for every target. Read-only access covers UART reads and serial WebSocket
-output, including history. Only global terminal access allows input and
-baud changes. Network access covers port speed, native and tagged VLANs
+for every target.
+
+The existing `terminal_read` field now grants both read and write access to
+that node over UART and serial WebSocket, including console history. This
+also applies to previously saved grants. To allow only Nodes 3 and 4, leave
+`node_terminal` off and enable `terminal_read` on those two nodes. Removing
+access to a node disconnects its active console sessions. Serial status and
+baud changes still require global terminal access.
+
+Network access covers port speed, native and tagged VLANs
 when filtering is enabled, and supported QoS limits and priority. Both trial
 and confirmation check all changed ports. GE0, GE1, bonding, bridge filtering
 and network reset require global network access. A user who controls a node's

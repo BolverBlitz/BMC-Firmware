@@ -66,6 +66,10 @@ cmp "$board/overlay/sbin/osupdate" tree/sbin/osupdate
 tail -c +73 tree/boot/boot.scr.uimg | cmp - "$board/boot.scr"
 echo "fda3500bc3518c4cd21e802240d466c4ec25518b6fdd8446185e5c7267a0f770  tree/boot/turing-pi2.itb" | sha256sum -c -
 install -m 755 "$3" tree/usr/bin/bmcd
+# Keep the IPv4 redirect rule in sync with the daemon in this update.
+test -f tree/etc/iptables/rules.v4
+test ! -L tree/etc/iptables/rules.v4
+cat "$board/overlay/etc/iptables/rules.v4" > tree/etc/iptables/rules.v4
 mv tree/srv/bmcd/www old-www
 mkdir tree/srv/bmcd/www
 cp -R "$4/." tree/srv/bmcd/www/

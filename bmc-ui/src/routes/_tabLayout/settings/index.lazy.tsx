@@ -85,7 +85,7 @@ function SystemSettings() {
             variant="bw"
             onClick={handleReloadBMC}
             isLoading={reloadPending}
-            disabled={confirming || rebootPending || reloadPending}
+            disabled={!admin || confirming || rebootPending || reloadPending}
           >
             {t("settings.reloadDaemonButton")}
           </Button>

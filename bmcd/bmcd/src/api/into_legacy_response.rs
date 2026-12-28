@@ -155,7 +155,10 @@ impl From<LegacyResponse> for HttpResponse {
             "response": [{ keyname: result }]
         }};
 
-        HttpResponseBuilder::new(response).json(msg)
+        // Legacy GET responses can contain user-specific node data or trigger changes.
+        HttpResponseBuilder::new(response)
+            .insert_header(("Cache-Control", "no-store"))
+            .json(msg)
     }
 }
 

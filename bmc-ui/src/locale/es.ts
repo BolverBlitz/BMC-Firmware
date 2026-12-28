@@ -25,8 +25,10 @@ const translations = {
     node_firmware: "Firmware del nodo",
     globalPermissions: "Permisos globales",
     nodePermissions: "Permisos por nodo",
+    allNodesVisible:
+      "Esta cuenta puede ver los cuatro nodos. Para limitar la visibilidad, desmarca los permisos globales de firmware, alimentación y terminal.",
     powerToggle: "Encender y apagar",
-    terminalRead: "Terminal de solo lectura",
+    terminalAccess: "Terminal (lectura y escritura)",
     nodePort: "Puerto de red",
     nodePermissionsHelp:
       "Los permisos globales se aplican a todos los nodos. Desmarca el permiso global para elegir nodos individuales. El puerto permite configurar la velocidad, QoS y VLAN si el filtrado está activo. Los enlaces ascendentes y los ajustes globales siguen bloqueados.",

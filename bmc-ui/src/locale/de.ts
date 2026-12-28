@@ -26,8 +26,10 @@ const translations = {
     node_firmware: "Node Firmware",
     globalPermissions: "Globale Rechte",
     nodePermissions: "Rechte pro Node",
+    allNodesVisible:
+      "Dieses Konto sieht alle vier Nodes. Für eine eingeschränkte Ansicht müssen die globalen Rechte für Firmware, Power und Terminal ausgeschaltet sein.",
     powerToggle: "Ein-/Ausschalten",
-    terminalRead: "Terminal nur lesen",
+    terminalAccess: "Terminal (Lesen und Schreiben)",
     nodePort: "Netzwerkport",
     nodePermissionsHelp:
       "Globale Rechte gelten für alle Nodes. Für einzelne Nodes das jeweilige globale Recht abwählen. Der Netzwerkport umfasst Link-Geschwindigkeit, QoS und VLANs bei aktiver Filterung. Uplinks und globale Einstellungen bleiben gesperrt.",

@@ -123,7 +123,10 @@ pub(super) async fn confirm_trial(
     body: web::Json<Confirmation>,
 ) -> actix_web::Result<HttpResponse> {
     require_admin(&request, false)?;
-    let status = flash.status().await;
+    let status = flash
+        .status(None)
+        .await
+        .map_err(error::ErrorInternalServerError)?;
     if matches!(*status, StreamingState::Transferring(_)) {
         return Err(error::ErrorConflict("Transfer in progress"));
     }

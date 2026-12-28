@@ -18,6 +18,7 @@ import { useToast } from "@/hooks/use-toast";
 import { errorText } from "@/lib/api/error-text";
 import {
   type BmcUser,
+  hasGlobalNodeAccess,
   nodeIndices,
   useUserMutation,
   useUsersQuery,
@@ -36,7 +37,7 @@ const accessKeys = [
 
 const nodeActions = [
   ["power", "node_power", "powerToggle"],
-  ["terminal_read", "node_terminal", "terminalRead"],
+  ["terminal_read", "node_terminal", "terminalAccess"],
   ["network", "network", "nodePort"],
 ] as const;
 
@@ -316,6 +317,11 @@ function UserDialog({
                     ))}
                   </div>
                   <div className="border-y border-neutral-200 py-3 dark:border-neutral-700">
+                    {globals && hasGlobalNodeAccess(globals) && (
+                      <p role="status" className="mb-3 text-sm font-semibold">
+                        {t("settings.allNodesVisible")}
+                      </p>
+                    )}
                     <table className="w-full text-center text-sm">
                       <caption className="mb-1 text-left font-semibold">
                         {t("settings.nodePermissions")}

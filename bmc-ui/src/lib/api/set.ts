@@ -33,9 +33,11 @@ export function useConfirmTrialMutation() {
 
 export function useLoginMutation() {
   const api = useAxiosWithAuth();
+  const client = useQueryClient();
 
   return useMutation({
     mutationKey: ["loginMutation"],
+    onSuccess: () => client.removeQueries(),
     mutationFn: async (variables: { username: string; password: string }) => {
       const response = await api.post<LoginResponse>(
         `/bmc/authenticate`,
@@ -69,17 +71,12 @@ export function usePowerNodeMutation() {
   });
 }
 
-interface NodePayload {
+export interface NodePayload {
   name?: string;
   module_name?: string;
 }
 
-interface NodeInfoPayload {
-  Node1: NodePayload;
-  Node2: NodePayload;
-  Node3: NodePayload;
-  Node4: NodePayload;
-}
+type NodeInfoPayload = Partial<Record<`Node${1 | 2 | 3 | 4}`, NodePayload>>;
 
 export function useSetNodeInfoMutation() {
   const api = useAxiosWithAuth();

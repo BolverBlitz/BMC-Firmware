@@ -24,8 +24,10 @@ const translations = {
     node_firmware: "节点固件",
     globalPermissions: "全局权限",
     nodePermissions: "各节点权限",
+    allNodesVisible:
+      "此账号可查看全部四个节点。要限制可见范围，请取消固件、电源和终端的全局权限。",
     powerToggle: "开机和关机",
-    terminalRead: "只读终端",
+    terminalAccess: "终端（读写）",
     nodePort: "网络端口",
     nodePermissionsHelp:
       "全局权限适用于所有节点。取消对应的全局权限后，可单独选择节点。端口权限包括链路速率、QoS，以及启用过滤后的 VLAN 设置。上行链路和全局设置仍处于锁定状态。",

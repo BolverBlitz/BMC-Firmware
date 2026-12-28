@@ -25,7 +25,6 @@ use actix_web::{
     HttpRequest, HttpResponse, Responder,
 };
 use bytes::BytesMut;
-use futures::SinkExt;
 type Query = web::Query<std::collections::HashMap<String, String>>;
 
 pub mod serial;
@@ -45,11 +44,19 @@ async fn serial_status(
     Ok(web::Json(serials.get_state().await))
 }
 
+fn uart_node(request: &HttpRequest, query: &Query) -> LegacyResult<crate::hal::NodeId> {
+    let node = get_node_param(query)?;
+    users::require(request, |r| r.can_use_terminal(node))
+        .map_err(|e| LegacyResponse::from((e.as_response_error().status_code(), e.to_string())))?;
+    Ok(node)
+}
+
 pub async fn legacy_serial_set_handler(
+    request: &HttpRequest,
     serials: web::Data<SerialConnections>,
     query: Query,
 ) -> LegacyResult<()> {
-    let node = get_node_param(&query)?;
+    let node = uart_node(request, &query)?;
 
     let Some(cmd) = query.get("cmd") else {
         return Err(LegacyResponse::bad_request("Missing `cmd` parameter"));
@@ -71,9 +78,7 @@ pub async fn legacy_serial_get_handler(
     serials: web::Data<SerialConnections>,
     query: Query,
 ) -> LegacyResult<LegacyResponse> {
-    let node = get_node_param(&query)?;
-    users::require(request, |r| r.can_read(node))
-        .map_err(|e| LegacyResponse::from((e.as_response_error().status_code(), e.to_string())))?;
+    let node = uart_node(request, &query)?;
     let encoding = get_encoding_param(&query)?;
     let data = serials.handler(node).await.read_as_string(encoding).await?;
 
@@ -115,7 +120,7 @@ async fn handle_ws(
     serials: web::Data<SerialConnections>,
 ) -> Result<HttpResponse, actix_web::Error> {
     let node = get_node_param(&query)?;
-    let (writable, revoked) = users::terminal_access(&req, node)?;
+    let revoked = users::terminal_access(&req, node)?;
     let (mut res, mut session, msg_stream) = actix_ws::handle(&req, stream)?;
     let browser = req.headers().contains_key("sec-websocket-protocol")
         && req
@@ -145,13 +150,7 @@ async fn handle_ws(
                             return;
                         }
                     }
-                    if writable {
-                        run_websocket(session, msg_stream, stream, sink).await;
-                    } else {
-                        // The read-only socket never gets a writer connected to the UART.
-                        let discard = futures::sink::drain().sink_map_err(|never| match never {});
-                        run_websocket(session, msg_stream, stream, discard).await;
-                    }
+                    run_websocket(session, msg_stream, stream, sink).await;
                 };
                 tokio::select! {
                     biased;

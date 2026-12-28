@@ -124,13 +124,20 @@ mod tests {
             path
         });
         let serials = web::Data::new(SerialConnections::with_paths([115200; 4], paths));
-        let (accounts, revoke) = UserAccounts::for_test(
+        let (accounts, update) = UserAccounts::for_test(
             "ops",
             Rights {
                 node_terminal: true,
                 ..Rights::default()
             },
         );
+        let request = actix_web::test::TestRequest::default()
+            .app_data(accounts.clone())
+            .to_http_request();
+        request
+            .extensions_mut()
+            .insert(ApiPrincipal::User("ops".into()));
+        let uart = serials.clone();
         let server = HttpServer::new(move || {
             App::new()
                 .app_data(accounts.clone())
@@ -173,12 +180,26 @@ mod tests {
                 if tag==0x82 {output.extend(data);} else {assert_eq!(tag,0x89);}
             }
             assert_eq!(output,b"boot");
-            // Downgrading a writer must close the original socket even if reads remain allowed.
-            let mut reader = Rights::default();
-            reader.nodes[2].terminal_read = true;
-            revoke(reader);
+            // Removing Node 3 closes its socket even when Node 4 remains assigned.
+            let mut scoped = Rights::default();
+            scoped.nodes[3].terminal_read = true;
+            update(scoped);
             let mut end = [0; 128];
             while socket.read(&mut end).await.unwrap() != 0 {}
+            scoped.nodes[2].terminal_read = true;
+            update(scoped);
+            let write = |query| crate::serial_service::legacy_serial_set_handler(
+                &request, uart.clone(), web::Query::from_query(query).unwrap()
+            );
+            for query in ["node=0&cmd=x", "node=1&cmd=x"] {
+                assert!(matches!(write(query).await, Err(crate::api::into_legacy_response::LegacyResponse::Error(
+                    actix_web::http::StatusCode::FORBIDDEN, _
+                ))));
+            }
+            write("node=3&cmd=test").await.unwrap();
+            let mut command = [0; 6];
+            masters[3].read_exact(&mut command).await.unwrap();
+            assert_eq!(&command, b"test\r\n");
             let mut blocked = tokio::net::TcpStream::connect(addr).await.unwrap();
             blocked.write_all(headers.replace("node=2", "node=1").as_bytes()).await.unwrap();
             let mut status = [0; 12];
@@ -189,7 +210,7 @@ mod tests {
             let mut head = vec![];
             while !head.ends_with(b"\r\n\r\n") { head.push(socket.read_u8().await.unwrap()); }
             assert!(head.starts_with(b"HTTP/1.1 101"));
-            // A read-only connection can receive history but cannot send text or binary to the PTY.
+            // Per-node access includes history and both text and binary input.
             let mut received = vec![];
             while received.len() < 4 {
                 let tag = socket.read_u8().await.unwrap();
@@ -202,8 +223,9 @@ mod tests {
             for tag in [0x81, 0x82] {
                 socket.write_all(&[tag, 0x81, 1, 2, 3, 4, b'x' ^ 1]).await.unwrap();
             }
-            assert!(tokio::time::timeout(Duration::from_millis(150), masters[2].read_u8()).await.is_err());
-            revoke(Rights::default());
+            masters[2].read_exact(&mut input).await.unwrap();
+            assert_eq!(&input, b"xx");
+            update(Rights::default());
             while socket.read(&mut end).await.unwrap() != 0 {}
         }).await.expect("serial upgrade or byte transfer timed out");
         handle.stop(false).await;

@@ -24,8 +24,6 @@ use tokio_util::sync::CancellationToken;
 #[derive(Serialize)]
 pub struct TransferContext {
     pub id: u32,
-    #[serde(skip)]
-    pub owner: Option<String>,
     pub process_name: String,
     pub size: u64,
     #[serde(skip)]
@@ -39,7 +37,6 @@ pub struct TransferContext {
 impl TransferContext {
     pub fn new(
         id: u32,
-        owner: Option<String>,
         process_name: String,
         size: u64,
         written_receiver: watch::Receiver<u64>,
@@ -48,7 +45,6 @@ impl TransferContext {
     ) -> Self {
         TransferContext {
             id,
-            owner,
             size,
             process_name,
             cancelled: cancel_token,

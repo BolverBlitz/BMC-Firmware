@@ -27,7 +27,7 @@ mod utils;
 use crate::config::Config;
 use crate::serial_service::{serial::SerialConnections, serial_config};
 use crate::{
-    api::legacy, api::legacy::info_config, authentication::linux_authenticator::LinuxAuthenticator,
+    api::legacy, authentication::linux_authenticator::LinuxAuthenticator,
     streaming_data_service::StreamingDataService,
 };
 use actix_files::{Files, NamedFile};
@@ -127,8 +127,7 @@ async fn main() -> anyhow::Result<()> {
             HttpServer::new(move || {
                 App::new()
                     .app_data(Data::new(config.port))
-                    .configure(info_config)
-                    .default_service(web::route().to(redirect))
+                    .configure(http_redirect)
             })
             .bind((config.host, HTTP_PORT))?
             .run(),
@@ -141,10 +140,29 @@ async fn main() -> anyhow::Result<()> {
     Ok(())
 }
 
+fn http_redirect(cfg: &mut web::ServiceConfig) {
+    // Keep every path, including the UI's /info page, on the TLS server.
+    cfg.default_service(web::route().to(redirect));
+}
+
 async fn redirect(request: HttpRequest, port: web::Data<u16>) -> HttpResponse {
-    let host = request.connection_info().host().to_string();
-    let path = request.uri().to_string();
-    let redirect_url = format!("https://{}:{}{}", host, port.get_ref(), path);
+    let Some(authority) = request
+        .headers()
+        .get(http::header::HOST)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|host| host.parse::<http::uri::Authority>().ok())
+    else {
+        return HttpResponse::BadRequest().finish();
+    };
+    let host = authority.host();
+    if host.is_empty() || authority.as_str().contains('@') {
+        return HttpResponse::BadRequest().finish();
+    }
+    let path = request.uri().path_and_query().map_or("/", |pq| pq.as_str());
+    let redirect_url = match *port.get_ref() {
+        443 => format!("https://{host}{path}"),
+        port => format!("https://{host}:{port}{path}"),
+    };
     HttpResponse::PermanentRedirect()
         .append_header((http::header::LOCATION, redirect_url))
         .finish()
@@ -226,4 +244,60 @@ fn load_tls_config(config: &Config) -> anyhow::Result<SslAcceptorBuilder> {
     tls.set_private_key(&private_key)?;
     tls.set_certificate(&cert)?;
     Ok(tls)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use actix_web::{http::header, test};
+
+    #[actix_web::test]
+    async fn http_redirects_ui_and_api_to_the_tls_listener() {
+        for (host, port, path, expected) in [
+            ("192.168.0.30", 443u16, "/", "https://192.168.0.30/"),
+            (
+                "turingpi.local:80",
+                443,
+                "/info",
+                "https://turingpi.local/info",
+            ),
+            (
+                "[::1]:80",
+                8443,
+                "/api/bmc?opt=get&type=other",
+                "https://[::1]:8443/api/bmc?opt=get&type=other",
+            ),
+        ] {
+            let app = test::init_service(
+                App::new()
+                    .app_data(Data::new(port))
+                    .configure(http_redirect),
+            )
+            .await;
+            let request = test::TestRequest::get()
+                .uri(path)
+                .insert_header((header::HOST, host))
+                .insert_header(("X-Forwarded-Host", "other.example"))
+                .to_request();
+            let response = test::call_service(&app, request).await;
+            assert_eq!(response.status(), http::StatusCode::PERMANENT_REDIRECT);
+            assert_eq!(response.headers().get(header::LOCATION).unwrap(), expected);
+        }
+    }
+
+    #[actix_web::test]
+    async fn invalid_host_cannot_supply_a_redirect_target() {
+        let app = test::init_service(
+            App::new()
+                .app_data(Data::new(443u16))
+                .configure(http_redirect),
+        )
+        .await;
+        let request = test::TestRequest::get()
+            .insert_header((header::HOST, "user@example.org"))
+            .to_request();
+        let response = test::call_service(&app, request).await;
+        assert_eq!(response.status(), http::StatusCode::BAD_REQUEST);
+        assert!(!response.headers().contains_key(header::LOCATION));
+    }
 }

@@ -22,8 +22,10 @@ const translations = {
     node_firmware: "Node Firmware",
     globalPermissions: "Global permissions",
     nodePermissions: "Per-node permissions",
+    allNodesVisible:
+      "This account can see all four nodes. To limit visibility, clear the global firmware, power and terminal permissions.",
     powerToggle: "Power on/off",
-    terminalRead: "Read-only terminal",
+    terminalAccess: "Terminal (read/write)",
     nodePort: "Network port",
     nodePermissionsHelp:
       "Global permissions apply to every node. Clear the corresponding global permission to select individual nodes. Port access covers link speed, QoS and VLANs when filtering is enabled. Uplinks and global settings stay locked.",

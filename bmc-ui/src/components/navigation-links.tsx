@@ -4,7 +4,7 @@ import { type ReactNode, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 
 import { useFlash } from "@/hooks/use-flash";
-import { terminalNodes, usePermissions } from "@/lib/api/users";
+import { terminalNodes, usePermissions, visibleNodes } from "@/lib/api/users";
 import { cn } from "@/lib/utils";
 
 const navigationLinks = [
@@ -75,13 +75,16 @@ export default function NavigationLinks({
   const permissions = usePermissions();
   const { node_firmware } = permissions;
   const hasConsole = terminalNodes(permissions).length > 0;
+  const hasNodes = visibleNodes(permissions).length > 0;
   const links = useMemo(
     () =>
       navigationLinks.filter(
         ({ to }) =>
-          (to !== "/console" || hasConsole) && (to !== "/usb" || node_firmware)
+          (to !== "/nodes" || hasNodes) &&
+          (to !== "/console" || hasConsole) &&
+          (to !== "/usb" || node_firmware)
       ),
-    [hasConsole, node_firmware]
+    [hasNodes, hasConsole, node_firmware]
   );
   const { flashType, isFlashing } = useFlash();
 

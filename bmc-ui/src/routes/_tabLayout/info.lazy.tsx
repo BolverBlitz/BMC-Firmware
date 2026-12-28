@@ -314,6 +314,7 @@ function Info() {
                   </div>
                   <div className="flex w-2/4 items-center lg:w-3/4">
                     <Slider
+                      disabled={!permissions.admin}
                       className="mr-4 md:mr-0"
                       value={[speed]}
                       min={0}

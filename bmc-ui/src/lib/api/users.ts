@@ -4,6 +4,7 @@ import { useAxiosWithAuth } from "./_core";
 
 export interface NodePermissions {
   power: boolean;
+  /** Existing API key for read/write access to this node's serial console. */
   terminal_read: boolean;
   network: boolean;
 }
@@ -28,6 +29,18 @@ export function canConfigurePort(rights: UserPermissions, port: number) {
 export function terminalNodes(rights: UserPermissions) {
   return nodeIndices.filter(
     (i) => rights.node_terminal || rights.nodes?.[i]?.terminal_read
+  );
+}
+
+export function hasGlobalNodeAccess(rights: UserPermissions) {
+  return rights.node_firmware || rights.node_power || rights.node_terminal;
+}
+
+// Keep hardware indices stable, including when only the last two slots are visible.
+export function visibleNodes(rights: UserPermissions) {
+  const all = hasGlobalNodeAccess(rights);
+  return nodeIndices.filter(
+    (i) => all || !!rights.nodes?.[i]?.power || rights.nodes?.[i]?.terminal_read
   );
 }
 

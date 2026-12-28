@@ -10,6 +10,7 @@ import type {
   AboutTabResponse,
   FanCurve,
   FlashStatus,
+  NodeSlots,
   PowerTabResponse,
   ResourceSample,
   TemperatureResponse,
@@ -98,6 +99,18 @@ export const scopedPermissionsFixture = {
     { power: false, terminal_read: false, network: false },
   ],
 } satisfies CurrentPermissions;
+
+export const scopedNodeSlots = [
+  null,
+  null,
+  { name: "Third", module_name: null, power_on_time: 12, uart_baud: null },
+  { name: "Fourth", module_name: null, power_on_time: null, uart_baud: null },
+] satisfies NodeSlots;
+
+export const scopedPower = {
+  node3: "1",
+  node4: "0",
+} satisfies PowerTabResponse;
 
 const allPermissions = {
   node_firmware: true,

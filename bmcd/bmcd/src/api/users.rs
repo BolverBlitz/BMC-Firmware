@@ -29,6 +29,7 @@ const GRANTS: &str = "/etc/bmcd/user-permissions.json";
 #[serde(deny_unknown_fields)]
 pub(crate) struct NodeRights {
     pub power: bool,
+    // Keep the persisted/API key for existing grants. It covers both UART directions.
     pub terminal_read: bool,
     pub network: bool,
 }
@@ -71,8 +72,13 @@ impl Rights {
                     .all(|(i, n)| mask & (1 << i) == 0 || n.power))
     }
 
-    pub fn can_read(self, node: crate::hal::NodeId) -> bool {
+    pub fn can_use_terminal(self, node: crate::hal::NodeId) -> bool {
         self.node_terminal || self.nodes[node as usize].terminal_read
+    }
+
+    // A switch port grant applies to the switch only.
+    pub fn can_view_node(self, node: crate::hal::NodeId) -> bool {
+        self.node_firmware || self.can_power(node.to_bitfield()) || self.can_use_terminal(node)
     }
 
     pub fn can_configure(self, port: usize) -> bool {
@@ -209,7 +215,7 @@ pub(crate) fn require(
 pub(crate) fn terminal_access(
     request: &HttpRequest,
     node: crate::hal::NodeId,
-) -> Result<(bool, impl std::future::Future<Output = ()> + 'static), Error> {
+) -> Result<impl std::future::Future<Output = ()> + 'static, Error> {
     let watch = if require_admin(request, true).is_ok() {
         None
     } else {
@@ -219,23 +225,16 @@ pub(crate) fn terminal_access(
         };
         Some((grant_updates(request)?.subscribe(), name.clone()))
     };
-    let rights = rights(request)?;
-    if !rights.can_read(node) {
-        return Err(error::ErrorForbidden("Permission required"));
-    }
-    let writable = rights.node_terminal;
-    Ok((writable, async move {
+    require(request, |r| r.can_use_terminal(node))?;
+    Ok(async move {
         if let Some((mut updates, name)) = watch {
             let _ = updates
-                .wait_for(|map| {
-                    !map.get(&name)
-                        .is_some_and(|r| r.can_read(node) && r.node_terminal == writable)
-                })
+                .wait_for(|map| !map.get(&name).is_some_and(|r| r.can_use_terminal(node)))
                 .await;
         } else {
             std::future::pending::<()>().await;
         }
-    }))
+    })
 }
 
 async fn current_permissions(request: HttpRequest) -> Result<HttpResponse, Error> {
@@ -893,22 +892,32 @@ mod tests {
             .extensions_mut()
             .insert(ApiPrincipal::User("ops".into()));
         use crate::hal::NodeId;
-        let (writable, revoked) = terminal_access(&request, NodeId::Node2).unwrap();
-        assert!(writable);
-        let mut reader = Rights::default();
-        reader.nodes[1].terminal_read = true;
-        update(reader);
+        let revoked = terminal_access(&request, NodeId::Node2).unwrap();
+        let mut scoped = Rights::default();
+        scoped.nodes[0].power = true;
+        scoped.nodes[1].network = true;
+        scoped.nodes[2].terminal_read = true;
+        scoped.nodes[3].terminal_read = true;
+        update(scoped);
         tokio::time::timeout(std::time::Duration::from_secs(1), revoked)
             .await
             .unwrap();
         assert!(terminal_access(&request, NodeId::Node1).is_err());
-        let (writable, revoked) = terminal_access(&request, NodeId::Node2).unwrap();
-        assert!(!writable);
-        update(Rights::default());
+        assert!(terminal_access(&request, NodeId::Node2).is_err());
+        let revoked = terminal_access(&request, NodeId::Node3).unwrap();
+        let retained = terminal_access(&request, NodeId::Node4).unwrap();
+        scoped.nodes[2].terminal_read = false;
+        update(scoped);
         tokio::time::timeout(std::time::Duration::from_secs(1), revoked)
             .await
             .unwrap();
-        assert!(terminal_access(&request, NodeId::Node2).is_err());
+        assert!(terminal_access(&request, NodeId::Node3).is_err());
+        tokio::pin!(retained);
+        assert!(futures::poll!(&mut retained).is_pending());
+        update(Rights::default());
+        tokio::time::timeout(std::time::Duration::from_secs(1), retained)
+            .await
+            .unwrap();
         for admin in ["root", BUILTIN_USER] {
             request
                 .extensions_mut()

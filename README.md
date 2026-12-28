@@ -136,8 +136,9 @@ SSH and the web UI use the **`turing`** operator account (password **`turing`**,
 still log in as **root** (password **`turing`**) for recovery.
 
 iptables is **default-deny** on INPUT/FORWARD (`S35iptables`). IPv4 allows loopback,
-established flows, **TCP 22** (SSH), **TCP 443** (bmcd / UI), and **UDP 5353**
-(mDNS). IPv6 allows loopback and established only. Outbound is unrestricted.
+established flows, **TCP 22** (SSH), **TCP 80** (HTTP to HTTPS redirect),
+**TCP 443** (bmcd / UI), and **UDP 5353** (mDNS). IPv6 allows loopback and
+established only. Outbound is unrestricted.
 
 Userland is linked with **full RELRO**. **`bmcd` still runs as root** (no AppArmor).
 

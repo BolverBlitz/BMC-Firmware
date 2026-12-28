@@ -35,15 +35,33 @@ use tokio::task::JoinHandle;
 use tokio::time::sleep;
 use tokio_util::sync::CancellationToken;
 
+// Keep ownership through completion, cancellation and errors, outside the wire format.
+struct TransferStatus {
+    owner: Option<String>,
+    state: StreamingState,
+}
+
+impl TransferStatus {
+    fn authorize(&self, actor: Option<&str>) -> Result<(), StreamingServiceError> {
+        if actor.is_some() && actor != self.owner.as_deref() {
+            return Err(StreamingServiceError::Forbidden);
+        }
+        Ok(())
+    }
+}
+
 pub struct StreamingDataService {
-    status: Arc<Mutex<StreamingState>>,
+    status: Arc<Mutex<TransferStatus>>,
     timeout_task: Mutex<Option<JoinHandle<()>>>,
 }
 
 impl StreamingDataService {
     pub fn new() -> Self {
         Self {
-            status: Arc::new(Mutex::new(StreamingState::Ready)),
+            status: Arc::new(Mutex::new(TransferStatus {
+                owner: None,
+                state: StreamingState::Ready,
+            })),
             timeout_task: Mutex::new(None),
         }
     }
@@ -65,9 +83,9 @@ impl StreamingDataService {
     ) -> Result<u32, StreamingServiceError> {
         // Reserve the slot until the owner and handle have been installed together.
         let mut status = self.status.lock().await;
-        if matches!(*status, StreamingState::Transferring(_)) {
+        if matches!(status.state, StreamingState::Transferring(_)) {
             return Err(StreamingServiceError::WrongState(
-                status.to_string(),
+                status.state.to_string(),
                 "Ready, Done, or Error".to_string(),
             ));
         }
@@ -79,7 +97,6 @@ impl StreamingDataService {
 
         let context = TransferContext::new(
             id,
-            owner,
             request.process_name,
             request.size,
             request.progress_watcher,
@@ -97,23 +114,12 @@ impl StreamingDataService {
         self.execute_worker(&context, request.worker).await;
         let timeout = Self::cancel_request_on_timeout(self.status.clone());
         *self.timeout_task.lock().await = Some(timeout);
-        *status = StreamingState::Transferring(context);
+        *status = TransferStatus {
+            owner,
+            state: StreamingState::Transferring(context),
+        };
 
         Ok(id)
-    }
-
-    fn authorize(
-        context: &TransferContext,
-        id: u32,
-        actor: Option<&str>,
-    ) -> Result<(), StreamingServiceError> {
-        if actor.is_some() && actor != context.owner.as_deref() {
-            return Err(StreamingServiceError::Forbidden);
-        }
-        if context.id != id {
-            return Err(StreamingServiceError::HandlesDoNotMatch);
-        }
-        Ok(())
     }
 
     pub async fn cancel_transfer(
@@ -122,24 +128,27 @@ impl StreamingDataService {
         actor: Option<&str>,
     ) -> Result<(), StreamingServiceError> {
         let mut status = self.status.lock().await;
-        let StreamingState::Transferring(context) = &*status else {
+        status.authorize(actor)?;
+        let StreamingState::Transferring(context) = &status.state else {
             return Err(StreamingServiceError::HandlesDoNotMatch);
         };
-        Self::authorize(context, id, actor)?;
+        if context.id != id {
+            return Err(StreamingServiceError::HandlesDoNotMatch);
+        }
         self.abort_timeout().await;
-        *status = StreamingState::Error("cancelled by user".to_string());
+        status.state = StreamingState::Error("cancelled by user".to_string());
         Ok(())
     }
 
-    fn cancel_request_on_timeout(status: Arc<Mutex<StreamingState>>) -> JoinHandle<()> {
+    fn cancel_request_on_timeout(status: Arc<Mutex<TransferStatus>>) -> JoinHandle<()> {
         tokio::spawn(async move {
             sleep(Duration::from_secs(10)).await;
             let mut status_unlocked = status.lock().await;
 
-            if let StreamingState::Transferring(ctx) = status_unlocked.deref() {
+            if let StreamingState::Transferring(ctx) = &status_unlocked.state {
                 if ctx.data_sender.is_some() {
                     tracing::warn!("#{} got cancelled due to timeout", ctx.id);
-                    *status_unlocked = StreamingState::Error("Send timeout".to_string());
+                    status_unlocked.state = StreamingState::Error("Send timeout".to_string());
                 }
             }
         })
@@ -193,7 +202,7 @@ impl StreamingDataService {
             // from `StreamingState::Transferring` (see `TransferContext::drop()`). The state is
             // already correct, therefore we omit a state transition in this scenario.
             let mut status_unlocked = status.lock().await;
-            if let StreamingState::Transferring(ctx) = &*status_unlocked {
+            if let StreamingState::Transferring(ctx) = &status_unlocked.state {
                 tracing::debug!(
                     "last recorded transfer state: {:#?}",
                     serde_json::to_string(ctx)
@@ -201,7 +210,7 @@ impl StreamingDataService {
                 tracing::debug!("state={new_state}(cancelled={})", was_cancelled);
 
                 if !was_cancelled && ctx.id == id {
-                    *status_unlocked = new_state;
+                    status_unlocked.state = new_state;
                 }
             }
         });
@@ -232,14 +241,17 @@ impl StreamingDataService {
         actor: Option<&str>,
     ) -> Result<(UploadSender, u64), StreamingServiceError> {
         let mut status = self.status.lock().await;
-        let StreamingState::Transferring(ref mut context) = *status else {
+        status.authorize(actor)?;
+        let StreamingState::Transferring(ref mut context) = status.state else {
             return Err(StreamingServiceError::WrongState(
-                status.to_string(),
+                status.state.to_string(),
                 "Transferring".to_string(),
             ));
         };
 
-        Self::authorize(context, id, actor)?;
+        if context.id != id {
+            return Err(StreamingServiceError::HandlesDoNotMatch);
+        }
 
         let sender = context
             .data_sender
@@ -253,24 +265,31 @@ impl StreamingDataService {
 
     /// Return a borrow to the current status of the flash service
     /// This object implements [`serde::Serialize`]
-    pub async fn status(&self) -> impl Deref<Target = StreamingState> + '_ {
-        self.status.lock().await
+    pub async fn status(
+        &self,
+        actor: Option<&str>,
+    ) -> Result<impl Deref<Target = StreamingState> + '_, StreamingServiceError> {
+        let status = self.status.lock().await;
+        status.authorize(actor)?;
+        Ok(tokio::sync::MutexGuard::map(status, |s| &mut s.state))
     }
 
-    pub async fn try_get_error(&self, timeout: Duration) -> Option<String> {
+    pub async fn try_get_error(&self, timeout: Duration, actor: Option<&str>) -> Option<String> {
         let clone = self.status.clone();
         tokio::time::timeout(timeout, async move {
             loop {
                 sleep(Duration::from_millis(100)).await;
                 let lock = clone.lock().await;
-                let message = lock.error_message();
+                lock.authorize(actor).ok()?;
+                let message = lock.state.error_message();
                 if let Some(msg) = message {
-                    return msg.to_string();
+                    return Some(msg.to_string());
                 }
             }
         })
         .await
         .ok()
+        .flatten()
     }
 }
 
@@ -338,6 +357,32 @@ impl Display for StreamingState {
 mod tests {
     use super::*;
 
+    #[tokio::test]
+    async fn transfer_status_stays_private_after_cancellation() {
+        let service = StreamingDataService::new();
+        let (_, progress_watcher) = watch::channel(0);
+        let request = TransferRequest {
+            process_name: "Node 3".into(),
+            size: 12,
+            sender: None,
+            progress_watcher,
+            worker: Box::pin(std::future::pending()),
+            cancel: CancellationToken::new(),
+        };
+        let id = service
+            .request_transfer(request, Some("ops".into()))
+            .await
+            .unwrap();
+        assert!(service.status(Some("other")).await.is_err());
+        assert!(service.take_sender(id, Some("other")).await.is_err());
+        assert!(service.cancel_transfer(id, Some("other")).await.is_err());
+        assert!(service.status(Some("ops")).await.is_ok());
+        service.cancel_transfer(id, Some("ops")).await.unwrap();
+        assert!(service.status(Some("other")).await.is_err());
+        assert!(service.status(Some("ops")).await.is_ok());
+        assert!(service.status(None).await.is_ok());
+    }
+
     #[test]
     fn flash_status_code_maps_error() {
         assert_eq!(
@@ -377,18 +422,12 @@ mod tests {
         let (sender, written) = watch::channel(7_u64);
         let context = TransferContext::new(
             1,
-            None,
             "firmware upgrade service".into(),
             100,
             written,
             None,
             CancellationToken::new(),
         );
-        assert!(StreamingDataService::authorize(&context, 1, None).is_ok());
-        assert!(matches!(
-            StreamingDataService::authorize(&context, 1, Some("ops")),
-            Err(StreamingServiceError::Forbidden)
-        ));
         let transferring = serde_json::to_value(StreamingState::Transferring(context)).unwrap();
         assert_eq!(transferring["Transferring"]["id"], 1);
         assert_eq!(
